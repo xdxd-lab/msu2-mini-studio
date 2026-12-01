@@ -31,6 +31,9 @@ struct Shared {
     std::atomic<unsigned> opens{0}, leases{0}, windows{0}, reads{0}, erases{0}, commits{0};
     std::atomic<unsigned> write_calls{0}, payload_writes{0}, payload_bytes{0}, idle_banners{0}, protocol_before_idle_banner{0};
     std::atomic<unsigned> fail_windows{0};
+    std::atomic<unsigned> fail_window_number{0};
+    std::atomic<bool> fail_recovery_payload_after_chunk{false};
+    std::atomic<unsigned> destroyed_transports{0}, overlapping_leases{0};
     std::atomic<bool> fail_every_window{false}, fail_backup{false}, hold_read{false}, read_started{false};
     std::atomic<bool> hold_window{false}, window_started{false}, hold_commit{false}, commit_started{false};
     std::atomic<unsigned> late_ack_mode{0};
@@ -64,9 +67,13 @@ struct Fake final:msu2::Transport {
     bool payload_expected=false;
     bool deferred_late_ack=false;
     unsigned instance;
+    unsigned accepted_payload_chunks=0;
     explicit Fake(std::shared_ptr<Shared> s):shared(std::move(s)),instance(++shared->opens) {
+        if(instance>1&&shared->destroyed_transports.load()!=instance-1)throw std::runtime_error("old fake transport was not destroyed before recovery open");
+        if(shared->leases.load()!=1)++shared->overlapping_leases;
         if(instance>1&&(shared->late_ack_mode.load()&1u))incoming.insert(incoming.begin(),{2,3});
     }
+    ~Fake() override {++shared->destroyed_transports;}
     void require_owner() { check(owner==std::this_thread::get_id(),"transport must remain on its worker thread"); }
     std::size_t read(std::uint8_t* out,std::size_t capacity,msu2::Milliseconds timeout) override {
         require_owner();
@@ -105,6 +112,7 @@ struct Fake final:msu2::Transport {
             {std::lock_guard<std::mutex> lock(shared->mutex);shared->window_packets.emplace_back(instance,std::vector<std::uint8_t>(bytes,bytes+count));}
             shared->window_started=true;gate(shared->hold_window);
             if(shared->fail_every_window)return;
+            if(shared->fail_window_number&&shared->windows==shared->fail_window_number)return;
             if(shared->fail_windows){--shared->fail_windows;return;}
             payload_expected=true;
             {std::lock_guard<std::mutex> lock(shared->mutex);shared->payload_frames.emplace_back(instance,std::vector<std::uint8_t>{});}
@@ -127,7 +135,13 @@ struct Fake final:msu2::Transport {
             }
             reply(bytes);return;
         }
-        if(payload_expected){++shared->payload_writes;shared->payload_bytes+=count;std::lock_guard<std::mutex> lock(shared->mutex);if(!shared->payload_frames.empty()&&shared->payload_frames.back().first==instance)shared->payload_frames.back().second.insert(shared->payload_frames.back().second.end(),bytes,bytes+count);return;}
+        if(payload_expected){
+            if(shared->fail_recovery_payload_after_chunk&&instance>1&&accepted_payload_chunks>=1)throw std::runtime_error("simulated recovery payload write failure");
+            ++accepted_payload_chunks;++shared->payload_writes;shared->payload_bytes+=count;
+            std::lock_guard<std::mutex> lock(shared->mutex);
+            if(!shared->payload_frames.empty()&&shared->payload_frames.back().first==instance)shared->payload_frames.back().second.insert(shared->payload_frames.back().second.end(),bytes,bytes+count);
+            return;
+        }
         if(!shared->flash)return;
         check(count%6==0,"flash command must be six-byte aligned");
         for(std::size_t i=0;i<count;i+=6){const auto* c=bytes+i;
@@ -288,6 +302,57 @@ void test_pair_failed_ack_has_no_payload(const std::string& root){
     msu2app::Controller app(root,dependencies(shared));app.start_stream(s);wait_until([&]{return !app.snapshot().busy;});
     check(shared->opens==1&&shared->windows==1&&shared->payload_writes==0&&shared->payload_bytes==0,"failed Pair window ACK must emit no payload and must not retry on the same connection");
     check(!app.snapshot().connected&&shared->leases==0,"failed Pair window ACK releases the transport and exclusive lease");
+}
+void test_pair_diff_timeout_recovery(const std::string& root){
+    auto shared=std::make_shared<Shared>();shared->fail_window_number=3;
+    auto s=settings();s.auto_reconnect=true;s.priority="center3";
+    msu2app::Controller app(root,dependencies(shared));app.start_stream(s);
+    wait_until([&]{std::lock_guard<std::mutex> lock(shared->mutex);return std::count_if(shared->window_packets.begin(),shared->window_packets.end(),[](const auto& p){return p.first==2;})>=2&&app.snapshot().sent>=4;},8s);
+    app.stop();wait_until([&]{return !app.snapshot().busy;});
+    const auto state=app.snapshot();
+    check(state.ack_timeouts==1&&state.connected&&state.sent>=4,"differential ACK timeout must recover and send fresh frames");
+    check(shared->opens==2&&shared->handshake_writes==2&&shared->leases==1,"same identified fake must rehandshake with one live lease");
+    check(shared->destroyed_transports>=1&&shared->overlapping_leases==0,"failed transport must be destroyed and its lease released before recovery open");
+    std::lock_guard<std::mutex> lock(shared->mutex);
+    auto full=[](const std::vector<std::uint8_t>& b){return b[2]==0&&b[3]==0&&b[4]==0&&b[5]==0&&b[8]==0&&b[9]==160&&b[10]==0&&b[11]==80;};
+    std::vector<std::vector<std::uint8_t>> initial,recovered;
+    for(const auto& p:shared->window_packets)(p.first==1?initial:recovered).push_back(p.second);
+    check(initial.size()>=3&&full(initial[0])&&!full(initial[1]),"initial traffic must establish a full Pair reference and send a real differential");
+    check(initial.size()==3,"the injected third window must time out after two successful initial windows");
+    check(std::count_if(shared->payload_frames.begin(),shared->payload_frames.end(),[](const auto& p){return p.first==1;})==2,"failed window must have no payload while earlier successful windows retain theirs");
+    check(recovered.size()>=2&&full(recovered[0])&&!full(recovered[1]),"recovery must begin with a full payload window and then resume differentials");
+    const auto recovered_payload=std::find_if(shared->payload_frames.begin(),shared->payload_frames.end(),[](const auto& p){return p.first==2;});
+    check(recovered_payload!=shared->payload_frames.end()&&shared->captures_after_recovery_echo>0,"recovery full payload must follow a fresh post-handshake source capture");
+    bool matches_fresh_source=false;
+    for(const auto& image:shared->captures_started_after_recovery_echo){std::vector<std::uint8_t> rgb;msu2::to_rgb565(image,rgb);msu2::EncodedFrame encoded;msu2::encode_frame(rgb,{},msu2::Encoding::pair,encoded);if(encoded.payload==recovered_payload->second){matches_fresh_source=true;break;}}
+    check(matches_fresh_source,"recovery first full payload must match a source frame captured after the handshake echo");
+}
+void test_pair_partial_payload_recovery_bound(const std::string& root){
+    auto shared=std::make_shared<Shared>();shared->fail_windows=1;shared->fail_recovery_payload_after_chunk=true;
+    auto s=settings();s.auto_reconnect=true;
+    msu2app::Controller app(root,dependencies(shared));app.start_stream(s);
+    wait_until([&]{return !app.snapshot().busy;},12s);
+    const auto state=app.snapshot();
+    check(shared->opens==4&&state.reconnects==3,"partial payload failures must stop after three recovery handshakes without a fourth open");
+    check(shared->destroyed_transports==4&&shared->leases==0&&shared->overlapping_leases==0,"bounded partial-write recovery must close every transport and release every lease");
+    check(state.sent==0&&state.bytes==0&&state.ack_timeouts==1&&state.transport_errors==3,"failed recovery payloads must never be committed as sent bytes");
+    auto image=msu2::make_pattern("moving",0);std::vector<std::uint8_t> rgb;msu2::to_rgb565(image,rgb);msu2::EncodedFrame expected;msu2::encode_frame(rgb,{},msu2::Encoding::pair,expected);
+    check(expected.payload.size()>s.chunk,"fixture must require multiple Pair payload chunks");
+    {
+        std::lock_guard<std::mutex> lock(shared->mutex);
+        std::array<unsigned,5> windows{};
+        for(const auto& p:shared->window_packets){check(p.second[2]==0&&p.second[3]==0&&p.second[4]==0&&p.second[5]==0&&p.second[8]==0&&p.second[9]==160&&p.second[10]==0&&p.second[11]==80,"every recovery attempt must start with a full Pair window");++windows[p.first];}
+        check(windows[1]==1&&windows[2]==1&&windows[3]==1&&windows[4]==1,"initial failed ACK and each recovery must emit exactly one full window");
+        for(unsigned instance=2;instance<=4;++instance){
+            const auto frame=std::find_if(shared->payload_frames.begin(),shared->payload_frames.end(),[&](const auto& p){return p.first==instance;});
+            check(frame!=shared->payload_frames.end()&&frame->second.size()>=s.chunk&&frame->second.size()<expected.payload.size(),"each recovery must accept a nonzero partial payload before failing");
+            check(frame->second.size()==s.chunk,"each injected failure must occur after exactly one accepted payload chunk");
+        }
+    }
+    std::ifstream csv(std::filesystem::path(state.log_directory)/"stream_1.csv");check(bool(csv),"partial-write CSV evidence missing");
+    std::string line;check(bool(std::getline(csv,line)),"partial-write CSV header missing");unsigned failed=0;
+    while(std::getline(csv,line)){++failed;const auto first=line.find(',');const auto second=line.find(',',first+1);const auto third=line.find(',',second+1);const auto fourth=line.find(',',third+1);const auto fifth=line.find(',',fourth+1);const auto sixth=line.find(',',fifth+1);check(sixth!=std::string::npos&&line.substr(fifth+1,sixth-fifth-1)=="0","failed frame CSV must not claim committed wire bytes");}
+    check(failed==4,"CSV must contain the initial ACK failure and three uncommitted partial-write failures");
 }
 void test_stop_during_recovery_backoff(const std::string& root){
     auto shared=std::make_shared<Shared>();shared->fail_windows=1;auto s=settings();s.auto_reconnect=true;
@@ -545,6 +610,8 @@ int main(int argc,char** argv){
         if(selected=="all"||selected=="bound")test_reconnect_bound(root);
         if(selected=="all"||selected=="pair-late-ack")test_pair_late_ack_recovery(root);
         if(selected=="all"||selected=="pair-failed-no-payload")test_pair_failed_ack_has_no_payload(root);
+        if(selected=="all"||selected=="pair-diff-timeout")test_pair_diff_timeout_recovery(root);
+        if(selected=="all"||selected=="pair-partial-bound")test_pair_partial_payload_recovery_bound(root);
         if(selected=="all"||selected=="pair-identity")test_pair_identity_recovery(root);
         if(selected=="all"||selected=="stop-backoff")test_stop_during_recovery_backoff(root);
         if(selected=="all"||selected=="pair-refresh")test_pair_failed_handshake_and_refresh(root);
