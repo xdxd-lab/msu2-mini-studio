@@ -1,5 +1,7 @@
 # MSU2 Mini Studio
 
+![MSU2 Mini Studio：macOS 桌面投射至 USB 小螢幕，傳輸逾時後恢復，以及 MCU 與素材 Flash 的研究方向](docs/assets/msu2-mini-studio-banner-2026-12-01.png)
+
 [![macOS verification](https://github.com/xdxd-lab/msu2-mini-studio/actions/workflows/macos.yml/badge.svg)](https://github.com/xdxd-lab/msu2-mini-studio/actions/workflows/macos.yml)
 
 MSU2 Mini（160 × 80）的原生 macOS C++ 應用程式：桌面投射、圖片串流、連線管理、外部素材 Flash 寫入與圖片下載。使用 AppKit、ScreenCaptureKit 及共用 C++17 核心，基本建置不需第三方套件。
