@@ -51,6 +51,8 @@ struct Dependencies {
     std::function<std::shared_ptr<void>(const std::string&)> lease;
     std::function<std::unique_ptr<msu2::Transport>(const std::string&)> transport;
     std::function<msu2::Image(const Settings&, unsigned)> source;
+    // Empty means the port is absent or cannot be uniquely identified.
+    std::function<std::string(const std::string&)> device_identity;
 };
 class Controller {
 public:

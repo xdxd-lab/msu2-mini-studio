@@ -164,9 +164,15 @@ struct Controller::Impl {
         edit([](Snapshot& s){s.connected=false;s.firmware_banner=-1;s.streaming=false;s.paused=false;s.state="disconnected";});
     }
     std::string get_identity(const std::string& port){
-        if(deps.source)return "offline";
-        for(const auto& d:enumerate_devices())if(d.port==port)return std::to_string(d.vendor)+":"+std::to_string(d.product)+":"+d.serial;
-        return {};
+        if(deps.device_identity)return deps.device_identity(port);
+        const auto devices=enumerate_devices();
+        const auto found=std::find_if(devices.begin(),devices.end(),[&](const Device& d){return d.port==port;});
+        if(found==devices.end()||!found->vendor||!found->product||found->serial.empty())return {};
+        const auto same_identity=[&](const Device& d){
+            return d.vendor==found->vendor&&d.product==found->product&&d.serial==found->serial;
+        };
+        if(std::count_if(devices.begin(),devices.end(),same_identity)!=1)return {};
+        return std::to_string(found->vendor)+":"+std::to_string(found->product)+":"+found->serial;
     }
     bool renew_idle(){
         // Conservative application threshold, not a measured firmware constant.
@@ -183,17 +189,40 @@ struct Controller::Impl {
     void open(const Settings& s,bool reconnect=false){
         // Clear frame/patch labels left by an earlier send before a renewal handshake.
         if(session&&connection.port==s.port&&connection.timeout_ms==s.timeout_ms&&connection.chunk==s.chunk){session->set_trace_context(-1,-1);renew_idle();return;}
-        auto expected=identity;close();
+        close();
+        if(!reconnect)identity.clear();
         if(stopped())return;
         edit([&](Snapshot& st){st.state="connecting";st.port=s.port;});
         const auto found=get_identity(s.port);
-        if(reconnect&&(!expected.empty()&&expected!=found))throw std::runtime_error("裝置識別已改變；已停止自動重連，請重新選擇裝置");
+        if(reconnect&&found.empty())throw std::runtime_error("目前無法辨識原裝置，未開啟序列埠");
+        if(reconnect&&found!=identity){
+            log("裝置識別已改變；已停止自動重連，請重新選擇裝置");
+            return;
+        }
         log("檢查 cu/tty 擁有者並取得共用鎖："+s.port);trace("connect","open","begin",-1,-1,{reconnect},s.port);
-        try { lease=deps.lease(s.port);transport=deps.transport(s.port);
+        try { lease=deps.lease(s.port);
+        if(stopped()){close();return;}
+        if(reconnect&&get_identity(s.port)!=found){
+            trace("connect","open","failed",-1,-1,{reconnect},"device identity changed while acquiring lease");
+            log("取得共用鎖後無法確認原裝置；已停止自動重連");
+            close();return;
+        }
+        transport=deps.transport(s.port);
+        // Recheck enumeration after opening, before transmitting a handshake.
+        const auto confirmed=found.empty()?std::string{}:get_identity(s.port);
+        if(stopped()){close();return;}
+        if(reconnect&&confirmed!=found){
+            trace("connect","open","failed",-1,-1,{reconnect},"device identity changed during open");
+            log("開啟序列埠時無法確認原裝置；已停止自動重連");
+            close();return;
+        }
         msu2::SessionOptions o;o.io_timeout=msu2::Milliseconds(s.timeout_ms);o.write_chunk=s.chunk;o.trace=diag.get();o.trace_chunks=diag_chunks;
         session=std::make_unique<msu2::Session>(*transport,o);
         try{
-            int version=session->handshake();last_activity=Clock::now();connection=s;identity=found;trace("connect","open","ok",-1,-1,{reconnect,version});
+            int version=session->handshake();last_activity=Clock::now();
+            if(reconnect&&stopped()){close();return;}
+            connection=s;identity=confirmed==found?found:std::string{};
+            trace("connect","open","ok",-1,-1,{reconnect,version});
             edit([&](Snapshot& st){st.connected=true;st.firmware_banner=version;st.state="ready";if(reconnect)++st.reconnects;});
             log("MSN 握手成功，banner="+std::to_string(version)+"；此回覆不是面板完成回執");
         }catch(...){trace("connect","open","failed",-1,-1,{reconnect});edit([](Snapshot& st){++st.handshake_failures;});throw;}
@@ -201,10 +230,23 @@ struct Controller::Impl {
     }
     bool reconnect(const Settings& s){
         if(!s.auto_reconnect)return false;
+        if(identity.empty()){
+            log("原連線沒有唯一裝置識別，已停止自動重連");
+            return false;
+        }
         while(recovery_attempts<3&&!stopped()){
             const auto attempt=recovery_attempts++;
-            log("同一裝置自動重連 "+std::to_string(attempt+1)+"/3");trace("reconnect","attempt","begin",-1,-1,{attempt+1,500ll<<attempt});if(!delay(500u<<attempt))return false;
-            try{open(s,true);if(session){trace("reconnect","attempt","ok",-1,-1,{attempt+1});return true;}}catch(const std::exception& e){trace("reconnect","attempt","failed",-1,-1,{attempt+1},e.what());log(e.what());close();}
+            log("同一裝置自動重連 "+std::to_string(attempt+1)+"/3");
+            trace("reconnect","attempt","begin",-1,-1,{attempt+1,500ll<<attempt});
+            if(!delay(500u<<attempt)){
+                trace("reconnect","attempt","aborted",-1,-1,{attempt+1});
+                return false;
+            }
+            try{
+                open(s,true);
+                if(!session){trace("reconnect","attempt","aborted",-1,-1,{attempt+1});return false;}
+                trace("reconnect","attempt","ok",-1,-1,{attempt+1});return true;
+            }catch(const std::exception& e){trace("reconnect","attempt","failed",-1,-1,{attempt+1},e.what());log(e.what());close();}
         }
         return false;
     }
@@ -225,7 +267,7 @@ struct Controller::Impl {
         std::this_thread::sleep_for(msu2::Milliseconds(s.hold_open_ms));
         log("單張已交付主機傳輸，送後保持 "+std::to_string(s.hold_open_ms)+" ms；連線保留");
     }
-    struct Captured{unsigned id=0;msu2::Image image;Clock::time_point captured;double capture_ms=0;SourceMetadata metadata;int repeated=-1;};
+    struct Captured{unsigned id=0;msu2::Image image;Clock::time_point capture_started,captured;double capture_ms=0;SourceMetadata metadata;int repeated=-1;};
     void stream(const Settings& s){
         // Validate permissions/source before claiming the device.
         recovery_attempts=0;auto source=std::make_unique<Source>(s,deps);open(s);if(!session||stopped())return;
@@ -244,13 +286,14 @@ struct Controller::Impl {
         // the window write, encode_ms is the remainder after ack and payload write,
         // and dropped_total counts frame id gaps, not LatestFrame replacements.
         const auto start=Clock::now();const auto period=std::chrono::nanoseconds(1000000000ull/s.fps);
+        const bool desktop_capture=s.source=="desktop"&&!deps.source;
         std::thread producer([&,source=std::move(source)]()mutable{
             try{unsigned id=0;SourceReadTracker source_reads;auto next=Clock::now();
                 while(!stopped()&&!producer_stop){
                     if(paused){std::this_thread::sleep_for(std::chrono::milliseconds(20));next=Clock::now();continue;}
-                    SourceMetadata metadata;auto before=Clock::now();auto image=source->get(id,diag?&metadata:nullptr);auto after=Clock::now();
+                    SourceMetadata metadata;auto before=Clock::now();auto image=source->get(id,diag||(s.auto_reconnect&&desktop_capture)?&metadata:nullptr);auto after=Clock::now();
                     const int repeated=diag?source_reads.observe(metadata):-1;
-                    ++captured_total;const auto captured_id=id;queue.put({id++,std::move(image),after,ms(after-before),metadata,repeated});next+=period;
+                    ++captured_total;const auto captured_id=id;queue.put({id++,std::move(image),before,after,ms(after-before),metadata,repeated});next+=period;
                     // Source follows wall time; skip elapsed capture slots, never build backlog.
                     std::int64_t missed_now=0;
                     if(next<Clock::now()){auto missing=(Clock::now()-next)/period;id+=static_cast<unsigned>(missing);capture_missed+=static_cast<std::uint64_t>(missing);next+=period*missing;missed_now=missing;}
@@ -276,6 +319,15 @@ struct Controller::Impl {
         // merges just its rectangle. Failure, resume after pause and idle renewal clear both,
         // because the panel is then unknown, so the next update is full and unpartitioned.
         std::vector<std::uint8_t> current,committed,region;
+        std::optional<Clock::time_point> recovery_time;
+        auto recover=[&]{
+            if(!reconnect(s))return false;
+            recovery_time=last_activity; // exact completion of the new MSN/MSNCN handshake
+            scheduler=msu2::PriorityScheduler(msu2::parse_priority_mode(s.priority),s.fps);
+            estimator=msu2::HostCostEstimator{};
+            edit([&](Snapshot& st){st.streaming=true;st.paused=paused.load();st.state=st.paused?"paused":"streaming";});
+            return true;
+        };
         bool was_paused=false;unsigned observed_pause=pause_generation.load();auto resume_time=start;std::uint64_t total_sent=0, processed_total=0, capture_baseline=0;unsigned previous_id=0;bool seen_id=false;std::uint64_t gaps=0;auto fps_start=start;
         try{Captured frame;
             while(!stopped()){
@@ -287,6 +339,15 @@ struct Controller::Impl {
                 if(!queue.take(frame))break;if(stopped())break;
                 if(paused||observed_pause!=pause_generation.load()){trace("frame","pause","dropped",frame.id);continue;}
                 if(frame.captured<resume_time){trace("frame","stale","dropped",frame.id);continue;}
+                if(recovery_time){
+                    // Reject even a source read that straddles the handshake. For
+                    // ScreenCaptureKit, a later grab may still return a cached sample.
+                    const auto cutoff_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(recovery_time->time_since_epoch()).count();
+                    if(frame.capture_started<*recovery_time||
+                       (desktop_capture&&(!frame.metadata.available||frame.metadata.callback_ns<cutoff_ns))){
+                        trace("frame","stale","dropped",frame.id);continue;
+                    }
+                }
                 ++processed_total;std::int64_t id_gap=0;
                 if(seen_id&&frame.id>previous_id+1){id_gap=frame.id-previous_id-1;gaps+=frame.id-previous_id-1;}previous_id=frame.id;seen_id=true;
                 auto before=Clock::now();
@@ -309,13 +370,15 @@ struct Controller::Impl {
                         csv<<frame.id<<','<<frame.capture_ms<<",0,0,0,0,"<<gaps<<",failed,"<<msu2::priority_mode_name(msu2::parse_priority_mode(s.priority))<<",none,failed,"<<scheduler.transitions()<<",idle_renewal_failure,0,0,0,0,0,0,0,0,0\n";csv.flush();
                         if(!s.auto_reconnect)throw;
                         log(std::string("閒置重新驗證失敗：")+e.what());
-                        if(reconnect(s)){
-                            // Frames captured before the new session are stale; drop them so the
-                            // first update after recovery is a newer frame sent in full.
-                            resume_time=Clock::now();
-                            scheduler=msu2::PriorityScheduler(msu2::parse_priority_mode(s.priority),s.fps);estimator=msu2::HostCostEstimator{};
-                            edit([&](Snapshot& st){st.streaming=true;st.paused=paused.load();st.state=st.paused?"paused":"streaming";});continue;}
+                        if(recover())continue;
+                        if(stopped())break;
                         throw;
+                    }
+                    if(recovery_time){
+                        // A new desktop sample may have taken long enough to
+                        // require renewal before the recovery full frame.
+                        recovery_time=last_activity;
+                        continue;
                     }
                     // Handshake wait is neither encode time nor host cost for this frame.
                     before+=Clock::now()-renewal_start;
@@ -359,6 +422,7 @@ struct Controller::Impl {
                         // Only a delivered update proves recovery; a handshake, unchanged or skipped
                         // slot does not. Persistent failure therefore still stops after 3 attempts.
                         recovery_attempts=0;
+                        recovery_time.reset();
                     }
                     scheduler.complete(selection,outcome,frame.capture_ms+ms(Clock::now()-before),ms(Clock::now()-start));
                 }catch(const std::exception& e){
@@ -366,7 +430,8 @@ struct Controller::Impl {
                     trace("frame","done","failed",frame.id,-1,{msu2::trace_us(Clock::now()-before),std::int64_t(stats.window_ack_ms*1000),std::int64_t(stats.payload_write_ms*1000),std::int64_t(stats.bytes),std::int64_t(plan.patches.size())},e.what());
                     csv<<frame.id<<','<<frame.capture_ms<<",0,0,0,"<<stats.bytes<<','<<gaps<<",failed,"<<msu2::priority_mode_name(selection.layout)<<','<<selection.region.name<<",failed,"<<scheduler.transitions()<<",transfer_failure,0,0,0,0,0,0,0,0,0\n";csv.flush();
                     planner.invalidate();committed.clear();transfer_error(e);
-                    if(reconnect(s)){scheduler=msu2::PriorityScheduler(msu2::parse_priority_mode(s.priority),s.fps);estimator=msu2::HostCostEstimator{};edit([&](Snapshot& st){st.streaming=true;st.paused=paused.load();st.state=st.paused?"paused":"streaming";});continue;}
+                    if(recover())continue;
+                    if(stopped())break;
                     throw;
                 }
                 const auto done=Clock::now();
@@ -381,7 +446,9 @@ struct Controller::Impl {
                     st.ack_ms=stats.window_ack_ms;st.write_ms=stats.payload_write_ms;st.capture_fps=(captured_total.load()-capture_baseline)/active_seconds;st.processed_fps=processed_total/active_seconds;st.host_fps=total_sent/active_seconds;st.active_layout=msu2::priority_mode_name(selection.layout);st.region=selection.region.name;});
             }
         }catch(...){join();throw;}join();csv.flush();
-        std::this_thread::sleep_for(msu2::Milliseconds(s.hold_open_ms));log("串流已停止，連線保留；CSV 已寫入");
+        if(session){
+            std::this_thread::sleep_for(msu2::Milliseconds(s.hold_open_ms));log("串流已停止，連線保留；CSV 已寫入");
+        }else log("串流已停止，序列埠已釋放；CSV 已寫入");
     }
     void flash(const Settings& s,unsigned page){
         if(s.source!="image")throw std::invalid_argument("素材燒錄需先選擇圖片來源");

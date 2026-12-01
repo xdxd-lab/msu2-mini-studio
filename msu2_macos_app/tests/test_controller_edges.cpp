@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -28,16 +29,29 @@ template<class F> void wait_until(F predicate, std::chrono::seconds timeout=5s) 
 }
 struct Shared {
     std::atomic<unsigned> opens{0}, leases{0}, windows{0}, reads{0}, erases{0}, commits{0};
-    std::atomic<unsigned> write_calls{0}, idle_banners{0}, protocol_before_idle_banner{0};
+    std::atomic<unsigned> write_calls{0}, payload_writes{0}, payload_bytes{0}, idle_banners{0}, protocol_before_idle_banner{0};
     std::atomic<unsigned> fail_windows{0};
     std::atomic<bool> fail_every_window{false}, fail_backup{false}, hold_read{false}, read_started{false};
     std::atomic<bool> hold_window{false}, window_started{false}, hold_commit{false}, commit_started{false};
+    std::atomic<unsigned> late_ack_mode{0};
+    std::atomic<bool> recovery_handshake_seen{false};
+    std::atomic<bool> recovery_echo_seen{false};
+    std::atomic<unsigned> captures_after_recovery_echo{0};
+    std::atomic<unsigned> discarded_late_acks{0};
+    std::atomic<bool> fail_recovery_handshake{false};
+    std::atomic<unsigned> fail_handshakes{0};
+    std::atomic<unsigned> handshake_writes{0}, identity_calls{0};
+    std::atomic<unsigned> full_windows{0};
+    std::string identity="fake-device";
+    std::vector<std::string> identity_script;
     std::atomic<bool> allow_idle_banner{false}, idle_read_started{false};
     std::atomic<unsigned> source_fail_at{1000000};
     std::atomic<unsigned> source_calls{0}, source_delay_ms{0};
     bool flash=false, sector_erase=false;
     std::mutex mutex;
     std::vector<std::pair<unsigned,std::vector<std::uint8_t>>> window_packets;
+    std::vector<std::pair<unsigned,std::vector<std::uint8_t>>> payload_frames;
+    std::vector<msu2::Image> captures_started_after_recovery_echo;
     std::vector<std::uint8_t> memory=std::vector<std::uint8_t>(msu2app::flash_total_bytes,0xAA);
 };
 struct Fake final:msu2::Transport {
@@ -47,8 +61,12 @@ struct Fake final:msu2::Transport {
     std::thread::id owner=std::this_thread::get_id();
     std::chrono::steady_clock::time_point last_tx=std::chrono::steady_clock::now();
     bool idle_banner_delivered=false;
+    bool payload_expected=false;
+    bool deferred_late_ack=false;
     unsigned instance;
-    explicit Fake(std::shared_ptr<Shared> s):shared(std::move(s)),instance(++shared->opens) {}
+    explicit Fake(std::shared_ptr<Shared> s):shared(std::move(s)),instance(++shared->opens) {
+        if(instance>1&&(shared->late_ack_mode.load()&1u))incoming.insert(incoming.begin(),{2,3});
+    }
     void require_owner() { check(owner==std::this_thread::get_id(),"transport must remain on its worker thread"); }
     std::size_t read(std::uint8_t* out,std::size_t capacity,msu2::Milliseconds timeout) override {
         require_owner();
@@ -62,9 +80,10 @@ struct Fake final:msu2::Transport {
         if(incoming.empty()) {std::this_thread::sleep_for(std::min(timeout,msu2::Milliseconds{1}));return 0;}
         const auto count=std::min(capacity,incoming.size());
         for(std::size_t i=0;i<count;++i){out[i]=incoming.front();incoming.pop_front();}
+        for(std::size_t i=0;i+4<count;++i)if(out[i]=='M'&&out[i+1]=='S'&&out[i+2]=='N'&&out[i+3]=='C'&&out[i+4]=='N'&&instance>1)shared->recovery_echo_seen=true;
         return count;
     }
-    void discard_input() override {require_owner();incoming.clear();}
+    void discard_input() override {require_owner();if(deferred_late_ack){const msu2::Command late{2,3,7,0,0,0};reply(late.data());deferred_late_ack=false;++shared->discarded_late_acks;}incoming.clear();}
     void reply(const std::uint8_t* bytes) {incoming.insert(incoming.end(),bytes,bytes+6);}
     void gate(std::atomic<bool>& held){
         const auto deadline=std::chrono::steady_clock::now()+5s;
@@ -79,15 +98,36 @@ struct Fake final:msu2::Transport {
         if(std::chrono::steady_clock::now()-last_tx>=4500ms&&!idle_banner_delivered)
             ++shared->protocol_before_idle_banner;
         last_tx=std::chrono::steady_clock::now();idle_banner_delivered=false;
-        if(count==6&&bytes[0]==0){reply(bytes);return;}
         if(count==18&&bytes[0]==2&&bytes[1]==0&&bytes[6]==2&&bytes[7]==1&&bytes[12]==2&&bytes[13]==3){
+            payload_expected=false;
             ++shared->windows;
+            if(bytes[2]==0&&bytes[3]==0&&bytes[4]==0&&bytes[5]==0&&bytes[8]==0&&bytes[9]==160&&bytes[10]==0&&bytes[11]==80)++shared->full_windows;
             {std::lock_guard<std::mutex> lock(shared->mutex);shared->window_packets.emplace_back(instance,std::vector<std::uint8_t>(bytes,bytes+count));}
             shared->window_started=true;gate(shared->hold_window);
             if(shared->fail_every_window)return;
             if(shared->fail_windows){--shared->fail_windows;return;}
+            payload_expected=true;
+            {std::lock_guard<std::mutex> lock(shared->mutex);shared->payload_frames.emplace_back(instance,std::vector<std::uint8_t>{});}
             const msu2::Command response{2,3,7,0,0,0};reply(response.data());return;
         }
+        if(count==6&&std::equal(bytes,bytes+count,msu2::handshake_command.begin())){
+            payload_expected=false;
+            ++shared->handshake_writes;
+            if(instance>1){shared->recovery_handshake_seen=true;
+                const msu2::Command late{2,3,7,0,0,0};
+                if(shared->fail_recovery_handshake)return;
+                if(shared->fail_handshakes){--shared->fail_handshakes;reply(late.data());return;}
+                const auto mode=shared->late_ack_mode.load();
+                if(mode&2u)for(int i=0;i<3;++i)incoming.push_back(bytes[i]);
+                if(mode&2u)incoming.insert(incoming.end(),{2,3});
+                if(mode&2u)for(int i=3;i<6;++i)incoming.push_back(bytes[i]);
+                else reply(bytes);
+                if(mode&4u)deferred_late_ack=true;
+                return;
+            }
+            reply(bytes);return;
+        }
+        if(payload_expected){++shared->payload_writes;shared->payload_bytes+=count;std::lock_guard<std::mutex> lock(shared->mutex);if(!shared->payload_frames.empty()&&shared->payload_frames.back().first==instance)shared->payload_frames.back().second.insert(shared->payload_frames.back().second.end(),bytes,bytes+count);return;}
         if(!shared->flash)return;
         check(count%6==0,"flash command must be six-byte aligned");
         for(std::size_t i=0;i<count;i+=6){const auto* c=bytes+i;
@@ -120,11 +160,18 @@ msu2app::Dependencies dependencies(const std::shared_ptr<Shared>& shared){
     };
     d.transport=[shared](const std::string&)->std::unique_ptr<msu2::Transport>{return std::make_unique<Fake>(shared);};
     d.source=[shared](const msu2app::Settings& s,unsigned id){
+        const bool started_after_echo=shared->recovery_echo_seen.load();
         if(id>=shared->source_fail_at)throw std::runtime_error("simulated source capture failure");
         std::this_thread::sleep_for(std::chrono::milliseconds(shared->source_delay_ms.load()));
         ++shared->source_calls;
-        if(s.prepared_image)return *s.prepared_image;
-        return msu2::make_pattern("moving",id);
+        if(started_after_echo)++shared->captures_after_recovery_echo;
+        auto image=s.prepared_image?*s.prepared_image:msu2::make_pattern("moving",id);
+        if(started_after_echo){std::lock_guard<std::mutex> lock(shared->mutex);shared->captures_started_after_recovery_echo.push_back(image);}
+        return image;
+    };
+    d.device_identity=[shared](const std::string&){
+        const auto n=shared->identity_calls++;
+        return n<shared->identity_script.size()?shared->identity_script[n]:shared->identity;
     };
     return d;
 }
@@ -185,6 +232,91 @@ void test_reconnect_bound(const std::string& root){
     check(shared->opens<=4,"a stream may attempt recovery at most three times total");
     check(!app.snapshot().connected&&shared->leases==0,"exhausted recovery must release the serial lease");
     check(app.snapshot().ack_timeouts>=1&&app.snapshot().handshake_failures==0,"successful handshake cannot erase ACK failure history");
+}
+void test_pair_late_ack_recovery(const std::string& root){
+    auto shared=std::make_shared<Shared>();shared->fail_windows=2;shared->fail_handshakes=1;shared->late_ack_mode=5;
+    auto s=settings();s.auto_reconnect=true;s.priority="center3";
+    msu2app::Controller app(root,dependencies(shared));app.start_stream(s);
+    wait_until([&]{return app.snapshot().reconnects==2&&app.snapshot().sent>=2;},10s);
+    app.stop();wait_until([&]{return !app.snapshot().busy;});
+    check(app.snapshot().ack_timeouts==2&&app.snapshot().handshake_failures==1,"late ACK cannot be reclassified as a valid handshake or window completion");
+    check(shared->windows>=3&&shared->opens==4,"a lone late ACK without MSNCN must fail handshake without sending a window");
+    check(shared->discarded_late_acks>=1,"late ACK after handshake echo must be drained before a new window");
+    {
+        std::lock_guard<std::mutex> lock(shared->mutex);
+        check(std::none_of(shared->payload_frames.begin(),shared->payload_frames.end(),[](const auto& frame){return frame.first==1||frame.first==3;}),"failed window ACKs must not transmit Pair payload bytes");
+    }
+    check(shared->full_windows>=2,"recovery must establish a full Pair reference after late ACK noise");
+}
+void test_pair_identity_recovery(const std::string& root){
+    // Stable identity permits a reconnect; a known change or missing identity
+    // prevents opening a second transport after the initial device was known.
+    {
+        auto shared=std::make_shared<Shared>();shared->fail_windows=1;auto s=settings();s.auto_reconnect=true;
+        msu2app::Controller app(root,dependencies(shared));app.start_stream(s);
+        wait_until([&]{return app.snapshot().reconnects==1&&app.snapshot().sent>=2;},8s);
+        app.stop();wait_until([&]{return !app.snapshot().busy;});
+        check(shared->opens==2&&app.snapshot().connected,"same device identity should permit recovery");
+    }
+    {
+        auto shared=std::make_shared<Shared>();shared->fail_windows=1;shared->identity_script={"known","known","different"};
+        auto s=settings();s.auto_reconnect=true;msu2app::Controller app(root,dependencies(shared));app.start_stream(s);
+        wait_until([&]{return !app.snapshot().busy;},3s);
+        check(shared->opens==1&&!app.snapshot().connected,"known changed identity must stop before opening another transport");
+    }
+    {
+        auto shared=std::make_shared<Shared>();shared->fail_windows=1;shared->identity_script={"known","known",""};
+        auto s=settings();s.auto_reconnect=true;msu2app::Controller app(root,dependencies(shared));app.start_stream(s);
+        wait_until([&]{return !app.snapshot().busy;},7s);
+        check(shared->opens==1&&!app.snapshot().connected,"unknown recovery identity may retry probing but must never open the port");
+    }
+    {
+        auto shared=std::make_shared<Shared>();shared->identity_script={"",""};auto s=settings();s.auto_reconnect=true;
+        msu2app::Controller app(root,dependencies(shared));app.start_stream(s);
+        wait_until([&]{return app.snapshot().sent>=1;});app.stop();wait_until([&]{return !app.snapshot().busy;});
+        check(shared->opens==1,"initial unknown identity is accepted for use but cannot authorize automatic recovery");
+    }
+    {
+        auto shared=std::make_shared<Shared>();shared->fail_windows=1;shared->identity_script={"known","known","known","known","different"};
+        auto s=settings();s.auto_reconnect=true;msu2app::Controller app(root,dependencies(shared));app.start_stream(s);
+        wait_until([&]{return !app.snapshot().busy;},3s);
+        check(shared->opens==2&&shared->handshake_writes==1,"identity changing while transport opens must close before its handshake");
+    }
+}
+void test_pair_failed_ack_has_no_payload(const std::string& root){
+    auto shared=std::make_shared<Shared>();shared->fail_windows=1;auto s=settings();
+    msu2app::Controller app(root,dependencies(shared));app.start_stream(s);wait_until([&]{return !app.snapshot().busy;});
+    check(shared->opens==1&&shared->windows==1&&shared->payload_writes==0&&shared->payload_bytes==0,"failed Pair window ACK must emit no payload and must not retry on the same connection");
+    check(!app.snapshot().connected&&shared->leases==0,"failed Pair window ACK releases the transport and exclusive lease");
+}
+void test_stop_during_recovery_backoff(const std::string& root){
+    auto shared=std::make_shared<Shared>();shared->fail_windows=1;auto s=settings();s.auto_reconnect=true;
+    msu2app::Controller app(root,dependencies(shared));app.start_stream(s);
+    wait_until([&]{const auto state=app.snapshot();return state.ack_timeouts==1&&std::any_of(state.logs.begin(),state.logs.end(),[](const auto& line){return line.find("自動重連 1/3")!=std::string::npos;});});app.stop();
+    wait_until([&]{return !app.snapshot().busy;},2s);
+    const auto state=app.snapshot();
+    check(shared->opens==1&&!state.connected&&state.ack_timeouts==1,"stop during backoff ends recovery and preserves the ACK timeout");
+}
+void test_pair_failed_handshake_and_refresh(const std::string& root){
+    auto shared=std::make_shared<Shared>();shared->fail_windows=2;shared->fail_handshakes=1;
+    auto s=settings();s.auto_reconnect=true;s.priority="center3";
+    msu2app::Controller app(root,dependencies(shared));app.start_stream(s);
+    wait_until([&]{return app.snapshot().reconnects>=2&&app.snapshot().sent>=2;},12s);
+    app.stop();wait_until([&]{return !app.snapshot().busy;});
+    const auto state=app.snapshot();
+    check(shared->opens==4&&state.handshake_failures==1&&state.ack_timeouts==2,"handshake failure and failed refresh each retain their own category");
+    check(shared->full_windows>=3,"a failed full refresh cannot become the Pair differential reference");
+    check(shared->captures_after_recovery_echo>0,"recovery must acquire a fresh source frame after handshake echo");
+    std::lock_guard<std::mutex> lock(shared->mutex);
+    const auto recovered=std::find_if(shared->window_packets.begin(),shared->window_packets.end(),[](const auto& packet){return packet.first==4;});
+    check(recovered!=shared->window_packets.end()&&recovered->second[2]==0&&recovered->second[3]==0&&recovered->second[4]==0&&recovered->second[5]==0&&recovered->second[8]==0&&recovered->second[9]==160&&recovered->second[10]==0&&recovered->second[11]==80,"only a delivered fresh full update may restore Pair diff state");
+    const auto delta=std::find_if(std::next(recovered),shared->window_packets.end(),[](const auto& packet){return packet.first==4&&!(packet.second[2]==0&&packet.second[3]==0&&packet.second[4]==0&&packet.second[5]==0&&packet.second[8]==0&&packet.second[9]==160&&packet.second[10]==0&&packet.second[11]==80);});
+    check(delta!=shared->window_packets.end(),"a later changed source frame should use a differential Pair window after the successful full refresh");
+    const auto payload=std::find_if(shared->payload_frames.begin(),shared->payload_frames.end(),[](const auto& frame){return frame.first==4;});
+    check(payload!=shared->payload_frames.end(),"successful recovered full window must transmit payload");
+    bool payload_matches_fresh_source=false;
+    for(const auto& image:shared->captures_started_after_recovery_echo){std::vector<std::uint8_t> rgb;msu2::to_rgb565(image,rgb);msu2::EncodedFrame encoded;msu2::encode_frame(rgb,{},msu2::Encoding::pair,encoded);if(encoded.payload==payload->second){payload_matches_fresh_source=true;break;}}
+    check(payload_matches_fresh_source,"first successful recovery full payload must come from a source acquisition begun after MSNCN");
 }
 void test_paused_reconnect(const std::string& root){
     auto shared=std::make_shared<Shared>();shared->fail_windows=1;shared->hold_window=true;
@@ -411,6 +543,11 @@ int main(int argc,char** argv){
         if(selected=="all"||selected=="csv")test_failure_csv(root);
         if(selected=="all"||selected=="reconnect")test_reconnect_reference(root);
         if(selected=="all"||selected=="bound")test_reconnect_bound(root);
+        if(selected=="all"||selected=="pair-late-ack")test_pair_late_ack_recovery(root);
+        if(selected=="all"||selected=="pair-failed-no-payload")test_pair_failed_ack_has_no_payload(root);
+        if(selected=="all"||selected=="pair-identity")test_pair_identity_recovery(root);
+        if(selected=="all"||selected=="stop-backoff")test_stop_during_recovery_backoff(root);
+        if(selected=="all"||selected=="pair-refresh")test_pair_failed_handshake_and_refresh(root);
         if(selected=="all"||selected=="paused-reconnect")test_paused_reconnect(root);
         if(selected=="all"||selected=="source")test_source_error(root);
         if(selected=="all"||selected=="idle")test_idle_renewal(root);
