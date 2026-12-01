@@ -80,8 +80,9 @@ struct Controller::Impl {
     // transport, session, connection, identity, last_activity. diag itself is set
     // before the worker starts and only read afterwards, also by the producer.
     std::thread worker;std::ofstream events;unsigned run=0;std::atomic<unsigned> pause_generation{0};unsigned recovery_attempts=0;
-    // Declared before session, which holds a raw pointer to it. Likewise session
-    // uses transport, and lease covers transport; close() releases in that order.
+    // The injected stream outlives diag, which outlives every session using it.
+    // The session also uses transport, and lease covers transport.
+    std::unique_ptr<std::ostream> diagnostic_output;
     std::unique_ptr<DiagnosticLog> diag;bool diag_chunks=false,diag_fail_warned=false,diag_lost_warned=false;
     std::shared_ptr<void> lease;std::unique_ptr<msu2::Transport> transport;std::unique_ptr<msu2::Session> session;
     // last_activity is the last completed device exchange; it drives idle renewal.
@@ -94,9 +95,17 @@ struct Controller::Impl {
         events.open(root+"/events.log");if(!events)throw std::runtime_error("無法建立操作紀錄");
         if(const char* level=getenv("MSU2_DIAGNOSTICS");level&&(std::string(level)=="1"||std::string(level)=="2")){
             // Diagnostics are optional: failing to start them must not stop the App.
-            try{diag=std::make_unique<DiagnosticLog>(root+"/diagnostics.csv",stamp());diag_chunks=std::string(level)=="2";
+            try{
+                if(deps.diagnostic_output){
+                    diagnostic_output=deps.diagnostic_output();
+                    if(!diagnostic_output)throw std::runtime_error("無法建立診斷紀錄");
+                    diag=std::make_unique<DiagnosticLog>(*diagnostic_output,stamp());
+                }else{
+                    diag=std::make_unique<DiagnosticLog>(root+"/diagnostics.csv",stamp());
+                }
+                diag_chunks=std::string(level)=="2";
                 events<<stamp()<<" 診斷紀錄已啟用（等級 "<<level<<"）：diagnostics.csv；log,end 於程式正常結束時寫入\n";}
-            catch(const std::exception& e){diag.reset();events<<stamp()<<" 診斷紀錄未啟用："<<e.what()<<"\n";}
+            catch(const std::exception& e){diag.reset();diagnostic_output.reset();events<<stamp()<<" 診斷紀錄未啟用："<<e.what()<<"\n";}
             events.flush();}
         if(!deps.lease)deps.lease=[](const std::string& p)->std::shared_ptr<void>{return std::make_shared<SerialGuard>(p);};
         if(!deps.transport)deps.transport=[](const std::string& p)->std::unique_ptr<msu2::Transport>{return std::make_unique<msu2::SerialTransport>(p);};
