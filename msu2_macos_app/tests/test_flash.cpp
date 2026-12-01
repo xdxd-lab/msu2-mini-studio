@@ -32,10 +32,12 @@ struct FakeFlash final : msu2::Transport {
     bool wrong_erase_reply = false;
     bool disconnect_commit = false;
     std::size_t fragment = 2;
+    std::size_t read_calls = 0;
     unsigned commits = 0;
 
     void discard_input() override { incoming.clear(); }
     std::size_t read(std::uint8_t* out, std::size_t size, msu2::Milliseconds) override {
+        ++read_calls;
         const auto count = std::min({size, fragment, incoming.size()});
         for (std::size_t i = 0; i < count; ++i) { out[i] = incoming.front(); incoming.pop_front(); }
         return count;
@@ -215,6 +217,64 @@ void test_failure_and_cancellation() {
         check(fake.writes.empty(), "invalid timing fails before I/O");
     }
 }
+
+void test_cancel_during_readback() {
+    using namespace msu2app;
+    constexpr std::size_t page_bytes = 256;
+    FakeFlash fake;
+    const auto plan = plan_at(3826);
+    const auto first_byte = plan.start_page * page_bytes;
+    std::vector<FlashPhase> phases;
+    std::vector<std::size_t> verify_progress;
+    bool stop = false;
+    std::size_t writes_at_cancel = 0, reads_at_cancel = 0;
+    const auto result = execute_flash(fake, plan, success_options(),
+        [&](const FlashProgress& progress) {
+            phases.push_back(progress.phase);
+            if (progress.phase != FlashPhase::verifying) return;
+            verify_progress.push_back(progress.completed);
+            if (progress.completed == page_bytes) {
+                check(fake.commits == flash_image_pages, "readback began before all page commits");
+                writes_at_cancel = fake.writes.size();
+                reads_at_cancel = fake.read_calls;
+                stop = true;
+            }
+        }, [&] { return stop; });
+
+    check(result.cancelled && result.erase_started && result.erase_completed &&
+          result.pages_written == flash_image_pages && result.bytes_verified == page_bytes,
+          "readback cancellation must retain 100 committed pages and 256 verified bytes");
+    check(!phases.empty() && phases.back() == FlashPhase::cancelled &&
+          std::find(phases.begin(), phases.end(), FlashPhase::complete) == phases.end(),
+          "partial readback must finish as cancelled without a complete event");
+    check(verify_progress == std::vector<std::size_t>{0, page_bytes}, "readback progress passed first page");
+    check(fake.writes.size() == writes_at_cancel && fake.read_calls == reads_at_cancel,
+          "transport read or write continued after cancellation");
+
+    const auto matches_command = [&](std::size_t index, const msu2::Command& command) {
+        const auto& packet = fake.writes.at(index);
+        return std::equal(packet.begin(), packet.end(), command.begin(), command.end());
+    };
+    constexpr std::size_t first_commit = 3; // two read probes, then erase
+    constexpr auto first_readback = first_commit + flash_image_pages;
+    check(fake.commits == flash_image_pages && fake.writes.size() == first_readback + page_bytes,
+          "expected two probes, one erase, 100 commits and one page of readback");
+    check(matches_command(0, flash_read_command(first_byte)) &&
+          matches_command(1, flash_read_command(first_byte + plan.rgb565.size() - 1)) &&
+          matches_command(2, flash_erase_command(plan.start_page, plan.page_count())),
+          "readback preflight probes must precede erase");
+    for (std::uint32_t page = 0; page < flash_image_pages; ++page) {
+        check(fake.writes[first_commit + page] == flash_page_packet(plan, page),
+              "expected one commit per page in order before readback");
+    }
+    for (std::size_t byte = 0; byte < page_bytes; ++byte) {
+        check(matches_command(first_readback + byte, flash_read_command(first_byte + byte)),
+              "readback must request only the first page in address order");
+    }
+    check(std::equal(plan.rgb565.begin(), plan.rgb565.end(), fake.memory.begin() + first_byte),
+          "fake memory must contain all committed bytes despite partial verification");
+    std::cout << "Flash readback cancellation passed (fake transport, 100 committed, 256 verified)\n";
+}
 } // namespace
 
 int main() {
@@ -222,6 +282,7 @@ int main() {
         test_encoding_and_validation();
         test_roundtrip_and_display();
         test_failure_and_cancellation();
+        test_cancel_during_readback();
         std::cout << "Flash offline tests passed (fake transport; no hardware opened)\n";
         return 0;
     } catch (const std::exception& error) {
