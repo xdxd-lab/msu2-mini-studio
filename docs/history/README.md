@@ -11,6 +11,7 @@
 | 10/30 重連、同步及差分改善 | [品質審核](SOFTWARE_QUALITY_REVIEW_20261030_zh-TW.md)、[原計畫](SOFTWARE_QUALITY_PLAN_20261030_zh-TW.md) |
 | 11/05 writer 模組整理 | [架構審核](ARCHITECTURE_REVIEW_20261105_zh-TW.md) |
 | 速率研究 | [共用 FPS 分析](SHARED_FPS_ANALYSIS_20261015_zh-TW.md)、[早期掃描](FPS_SWEEP_20261010_zh-TW.txt) |
+| 12/1 新經驗與 Pair24／MCU 路線 | [PM 經驗交接](2026-12-01_PM_PROJECT_HANDOFF_zh-TW.md)、[DEV 技術原回報](2026-12-01_DEV_TECHNICAL_HANDOFF_zh-TW.md)；現行取捨另見[DEV 下一步](../MSU2_MINI_DEV_NEXT_STEPS_20261201_zh-TW.md) |
 | 早期工具與環境 | [舊根目錄 README](README_legacy_zh-TW.txt)、[macOS 準備](MACOS_PREPARATION_RESULTS_20261010.txt) |
 
 其餘檔案按主題及日期命名，包括握手、閒置、靜止轉換、外部研究與早期 UI。App 目錄也保留其既有日期型驗證文件；這些都不是新建置的驗收證明。

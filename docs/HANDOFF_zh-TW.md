@@ -2,6 +2,8 @@
 
 適用於同機換帳號或新電腦 clone。遠端來源為 [xdxd-lab/msu2-mini-studio](https://github.com/xdxd-lab/msu2-mini-studio)，預設分支 `main`。以實際 commit、工作樹及當次指示為準，不從舊聊天或候選檔名推斷目前狀態。
 
+2026-12-01 補記：本輪 PM／DEV 的詳細經驗、Pair24 新證據及 MCU 韌體讀出／比對方向，從[現況頁最新補記](STATUS_zh-TW.md)進入；[PM 歷史交接](history/2026-12-01_PM_PROJECT_HANDOFF_zh-TW.md)與[DEV 技術原回報](history/2026-12-01_DEV_TECHNICAL_HANDOFF_zh-TW.md)保留決策與逐輪細節。下列通用接手步驟仍適用。
+
 ## 接手順序
 
 1. 閱讀 [AGENTS.md](../AGENTS.md)、[現況與待辦](STATUS_zh-TW.md)、[證據索引](EVIDENCE_INDEX_zh-TW.md)、[經驗整理](LESSONS_zh-TW.md)、[架構](ARCHITECTURE_zh-TW.md)。待辦以代號 01–12 追蹤，接手前確認自己負責哪一項。確認這次任務、檔案修改者及測試者，避免同時修改同一範圍。

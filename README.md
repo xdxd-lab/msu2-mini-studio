@@ -35,6 +35,7 @@ SANITIZERS=1 BUILD_DIR="$PWD/results/local-sanitized" bash msu2_macos_app/script
 |---|---|
 | [交接入口](docs/HANDOFF_zh-TW.md) | 接手步驟、工作邊界、證據位置與下一步 |
 | [現況與待辦](docs/STATUS_zh-TW.md) | 最新實機觀察、待辦代號 01–12 |
+| [12/1 經驗交接](docs/history/2026-12-01_PM_PROJECT_HANDOFF_zh-TW.md) | PM 決策脈絡、DEV 逐輪紀錄與 MCU 新路線的入口 |
 | [證據索引](docs/EVIDENCE_INDEX_zh-TW.md) | 已公開的精選證據、未公開的原件、如何重做 |
 | [文件索引](docs/README.md) | 現行文件與歷史調查的區別 |
 | [軟體架構](docs/ARCHITECTURE_zh-TW.md) | 模組、執行緒、資料擁有權與時間定義 |
