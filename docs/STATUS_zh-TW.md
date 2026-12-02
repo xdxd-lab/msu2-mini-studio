@@ -4,6 +4,10 @@
 
 12/2 RECOVERY-01 加入串流故障後的[裝置識別與影格恢復門檻](ARCHITECTURE_zh-TW.md#串流故障後重連)。待實機確認 USB 識別是否可取得、逾時後首張新全幅是否可見，以及長時間恢復率。新版仍使用既有 ACK 前綴，無法辨識恰好在新 window 等待時抵達的舊 ACK。
 
+12/2 已完成：PR #11 合併至 `main`（基底 `62a65f9`），包含 Pair ACK 逾時恢復、診斷 overflow 控制 seam／假傳輸案例、Flash 讀回取消測試及 MCU 研究文件。後續本機假傳輸整合案例讓同一 Pair 串流在 writer flush gate 阻塞時累積診斷 overflow，之後觸發 window ACK timeout、以同一識別裝置重連並繼續送幀；檢查成功送出計數、錯誤分類、停止／disconnect 與診斷排空計數。這些是離線測試觀察，不是實機恢復率或 LCD 顯示驗收。尚未驗：實機 USB identity 可用性、真實裝置逾時後畫面、舊 ACK 恰落新 window 等待區間、診斷真實磁碟故障與長時間運行。
+
+Pair ACK 的協定殘餘：現有 wire ACK 沒有交易識別。清除輸入佇列後才抵達的舊 ACK，若落在新 window 的等待期間，仍無法可靠區分；本輪不變更協定，此界線待日後韌體／協定能力允許時處理。
+
 | 2026-12-01 新證據／方向 | 目前判斷 |
 | --- | --- |
 | Pair24 全幅、priority off、凍結 `36d2b84` CLI | 內建 bars 與相同位元組的 bars PPM 各成功 360 幀／15 秒；固定 moving tick0 PPM 完成 3 幀後，第 4 個 window ACK 約 3 秒、RX 0 而失敗。三輪只證明主機端行為；原始資料在本機 `results/macos/pair_01_20261201/`，未上傳 Git。內容、起始狀態與韌體根因未定，LCD FPS 未量。 |

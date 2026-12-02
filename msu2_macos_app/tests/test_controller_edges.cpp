@@ -5,15 +5,19 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <cstdlib>
 #include <iterator>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <streambuf>
+#include <unistd.h>
 
 using namespace std::chrono_literals;
 namespace {
@@ -57,6 +61,28 @@ struct Shared {
     std::vector<msu2::Image> captures_started_after_recovery_echo;
     std::vector<std::uint8_t> memory=std::vector<std::uint8_t>(msu2app::flash_total_bytes,0xAA);
 };
+
+class DiagnosticGate final:public std::stringbuf {
+public:
+    void arm(){std::lock_guard<std::mutex> lock(mutex_);armed_=true;}
+    bool wait_blocked(){std::unique_lock<std::mutex> lock(mutex_);return wake_.wait_for(lock,5s,[&]{return entered_;});}
+    void release(){std::lock_guard<std::mutex> lock(mutex_);released_=true;wake_.notify_all();}
+    std::atomic<unsigned> flushes{0},active{0};
+    std::atomic<bool> timed_out{false};
+protected:
+    int sync() override {
+        Active active_flush(active);
+        std::unique_lock<std::mutex> lock(mutex_);
+        if(armed_&&!entered_){entered_=true;wake_.notify_all();if(!wake_.wait_for(lock,15s,[&]{return released_;})){timed_out=true;return -1;}}
+        ++flushes;
+        return 0;
+    }
+private:
+    struct Active {std::atomic<unsigned>& value;explicit Active(std::atomic<unsigned>& v):value(v){++value;}~Active(){--value;}};
+    std::mutex mutex_;std::condition_variable wake_;bool armed_=false,entered_=false,released_=false;
+};
+
+constexpr auto diagnostic_overflow_warning="診斷緩衝已滿，部分診斷事件遺失";
 struct Fake final:msu2::Transport {
     std::shared_ptr<Shared> shared;
     std::deque<std::uint8_t> incoming{0,'M','S','N','0','1'};
@@ -326,6 +352,85 @@ void test_pair_diff_timeout_recovery(const std::string& root){
     bool matches_fresh_source=false;
     for(const auto& image:shared->captures_started_after_recovery_echo){std::vector<std::uint8_t> rgb;msu2::to_rgb565(image,rgb);msu2::EncodedFrame encoded;msu2::encode_frame(rgb,{},msu2::Encoding::pair,encoded);if(encoded.payload==recovered_payload->second){matches_fresh_source=true;break;}}
     check(matches_fresh_source,"recovery first full payload must match a source frame captured after the handshake echo");
+}
+
+void test_pair_recovery_during_diagnostic_overflow(const std::string& root){
+    const char* previous=std::getenv("MSU2_DIAGNOSTICS");const bool had_previous=previous;
+    const std::string previous_value=previous?previous:"";
+    check(setenv("MSU2_DIAGNOSTICS","2",1)==0,"could not enable detailed diagnostics");
+    DiagnosticGate gate;auto shared=std::make_shared<Shared>();
+    // A full Pair frame emits enough level-2 payload events to fill the
+    // diagnostic queue before the injected later window timeout.
+    shared->fail_window_number=45;
+    auto deps=dependencies(shared);
+    deps.diagnostic_output=[&]{return std::make_unique<std::ostream>(&gate);};
+    std::string log_dir;std::uint64_t final_sent=0,final_bytes=0;
+    {
+        msu2app::Controller app(root,std::move(deps));
+        struct ReleaseOnExit {DiagnosticGate& gate;~ReleaseOnExit(){gate.release();}} release_on_exit{gate};
+        log_dir=app.snapshot().log_directory;
+        check(gate.flushes>=1,"diagnostic writer did not flush startup rows");
+        gate.arm();check(gate.wait_blocked(),"diagnostic writer did not reach flush gate");
+        auto s=settings();s.auto_reconnect=true;s.differential=false;s.timeout_ms=20;s.chunk=60;
+        app.start_stream(s);
+        wait_until([&]{const auto state=app.snapshot();return gate.active==1&&state.sent>=30
+            &&std::any_of(state.logs.begin(),state.logs.end(),[](const auto& line){return line.find(diagnostic_overflow_warning)!=std::string::npos;});},10s);
+        const auto state_at_overflow=app.snapshot();
+        check(state_at_overflow.busy&&state_at_overflow.streaming&&state_at_overflow.connected
+              &&state_at_overflow.ack_timeouts==0&&shared->opens==1,
+              "diagnostics overflow interrupted the stream before Pair timeout");
+        const auto flushes_before_recovery=gate.flushes.load();
+        wait_until([&]{const auto state=app.snapshot();return state.ack_timeouts==1&&state.reconnects==0;},5s);
+        const auto sent_before_recovery=app.snapshot().sent;
+        wait_until([&]{const auto state=app.snapshot();return state.reconnects==1&&state.sent>sent_before_recovery;},10s);
+        auto recovered_state=app.snapshot();
+        check(recovered_state.connected&&recovered_state.streaming&&recovered_state.ack_timeouts==1
+              &&recovered_state.handshake_failures==0&&recovered_state.transport_errors==0,
+              "Pair timeout/reconnect counters were misclassified during diagnostic overflow");
+        {std::lock_guard<std::mutex> lock(shared->mutex);
+            check(std::any_of(shared->payload_frames.begin(),shared->payload_frames.end(),[](const auto& frame){return frame.first==2&&!frame.second.empty();}),
+                  "reconnected transport must write a nonempty Pair payload");}
+        check(shared->opens==2&&shared->leases==1&&shared->destroyed_transports==1&&shared->overlapping_leases==0,
+              "Pair recovery did not release the failed transport before reopening the same fake device");
+        check(gate.flushes==flushes_before_recovery&&gate.active==1,
+              "diagnostic gate unexpectedly drained while streaming recovered");
+        app.stop();wait_until([&]{return !app.snapshot().busy;});
+        check(app.snapshot().connected&&app.snapshot().sent>=32&&shared->leases==1,
+              "Stop during recovered streaming lost successful frame counts or connection ownership");
+        gate.release();wait_until([&]{return gate.flushes>flushes_before_recovery;},5s);
+        app.disconnect();wait_until([&]{return !app.snapshot().connected&&!app.snapshot().busy;});
+        check(shared->leases==0&&shared->destroyed_transports==2,"disconnect after recovery left transport resources active");
+        final_sent=app.snapshot().sent;final_bytes=app.snapshot().bytes;
+    }
+    check(gate.active==0&&!gate.timed_out&&shared->leases==0&&shared->destroyed_transports==2,
+          "combined recovery/overflow teardown leaked resources");
+    const auto csv=gate.str();
+    check(csv.find(",log,lost,")!=std::string::npos&&csv.find(",log,end,")!=std::string::npos,
+          "combined scenario did not drain overflow accounting and log end");
+    auto split_csv=[](const std::string& input){std::vector<std::string> fields;std::string field;bool quoted=false;
+        for(std::size_t i=0;i<input.size();++i){const char c=input[i];if(c=='"'){if(quoted&&i+1<input.size()&&input[i+1]=='"'){field+='"';++i;}else quoted=!quoted;}else if(c==','&&!quoted){fields.push_back(field);field.clear();}else field+=c;}
+        check(!quoted,"unterminated diagnostics CSV quote");fields.push_back(field);return fields;};
+    std::istringstream diagnostic_rows(csv);std::string diagnostic_line;check(bool(std::getline(diagnostic_rows,diagnostic_line)),"diagnostic output header missing");
+    std::uint64_t diagnostic_written=0,diagnostic_lost=0;bool diagnostic_end=false;
+    while(std::getline(diagnostic_rows,diagnostic_line)){const auto fields=split_csv(diagnostic_line);check(fields.size()==15&&!diagnostic_end,"invalid diagnostics row after drain");
+        if(fields[1]!="log")++diagnostic_written;
+        if(fields[1]=="log"&&fields[2]=="lost"){const auto batch=std::stoull(fields[6]);diagnostic_lost+=batch;check(batch>0&&std::stoull(fields[7])==diagnostic_lost,"diagnostic lost-event counts are inconsistent");}
+        if(fields[1]=="log"&&fields[2]=="end"){diagnostic_end=true;check(std::stoull(fields[6])==diagnostic_written&&std::stoull(fields[7])==diagnostic_lost&&fields[8]=="0","diagnostic drain totals mismatch written/lost/write-failure rows");}
+    }
+    check(diagnostic_end&&diagnostic_lost>0,"diagnostic gate output must drain a nonzero loss count and finish cleanly");
+    const auto events=read_file(std::filesystem::path(log_dir)/"events.log");
+    std::size_t warnings=0,pos=0;while((pos=events.find(diagnostic_overflow_warning,pos))!=std::string::npos){++warnings;++pos;}
+    check(warnings==1,"combined scenario must warn exactly once for diagnostic overflow");
+    std::ifstream rows(std::filesystem::path(log_dir)/"stream_1.csv");check(bool(rows),"combined scenario stream CSV missing");
+    std::string line;check(bool(std::getline(rows,line)),"combined scenario stream CSV header missing");
+    std::uint64_t successful=0,failed=0,successful_wire_bytes=0;while(std::getline(rows,line)){const auto columns=std::count(line.begin(),line.end(),',');check(columns==21,"stream CSV row column count changed");
+        std::array<std::string,22> fields{};std::stringstream row(line);for(auto& field:fields)check(bool(std::getline(row,field,',')),"incomplete stream CSV row");
+        if(fields[10]=="failed"){++failed;check(fields[5]=="0","failed ACK window must not count payload bytes as delivered");}
+        else if(fields[10]=="sent"){++successful;successful_wire_bytes+=std::stoull(fields[5]);}
+    }
+    check(failed==1&&successful==final_sent&&successful>=32&&successful_wire_bytes==final_bytes,
+          "stream/Snapshot sent and byte counts must include completed updates only");
+    if(had_previous)setenv("MSU2_DIAGNOSTICS",previous_value.c_str(),1);else unsetenv("MSU2_DIAGNOSTICS");
 }
 void test_pair_partial_payload_recovery_bound(const std::string& root){
     auto shared=std::make_shared<Shared>();shared->fail_windows=1;shared->fail_recovery_payload_after_chunk=true;
@@ -611,6 +716,7 @@ int main(int argc,char** argv){
         if(selected=="all"||selected=="pair-late-ack")test_pair_late_ack_recovery(root);
         if(selected=="all"||selected=="pair-failed-no-payload")test_pair_failed_ack_has_no_payload(root);
         if(selected=="all"||selected=="pair-diff-timeout")test_pair_diff_timeout_recovery(root);
+        if(selected=="all"||selected=="pair-overflow"){alarm(35);test_pair_recovery_during_diagnostic_overflow(root);alarm(0);}
         if(selected=="all"||selected=="pair-partial-bound")test_pair_partial_payload_recovery_bound(root);
         if(selected=="all"||selected=="pair-identity")test_pair_identity_recovery(root);
         if(selected=="all"||selected=="stop-backoff")test_stop_during_recovery_backoff(root);
