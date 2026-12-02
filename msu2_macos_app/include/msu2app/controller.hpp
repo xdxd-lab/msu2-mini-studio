@@ -4,6 +4,7 @@
 #include <functional>
 #include <cstddef>
 #include <cstdint>
+#include <iosfwd>
 #include <memory>
 #include <string>
 #include <vector>
@@ -51,6 +52,11 @@ struct Dependencies {
     std::function<std::shared_ptr<void>(const std::string&)> lease;
     std::function<std::unique_ptr<msu2::Transport>(const std::string&)> transport;
     std::function<msu2::Image(const Settings&, unsigned)> source;
+    // Empty means the port is absent or cannot be uniquely identified.
+    std::function<std::string(const std::string&)> device_identity;
+    // Optional offline sink, created only when diagnostics are enabled.
+    // Controller owns the stream until the diagnostics writer has joined.
+    std::function<std::unique_ptr<std::ostream>()> diagnostic_output;
 };
 class Controller {
 public:

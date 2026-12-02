@@ -1,6 +1,8 @@
 # 現況與待辦
 
-最新補記：2026-12-01。下方 11/18 的表格保留為當時快照；此處列出之後的新證據與工作方向。產品仍是原生 macOS 工程開發版本，MCU 韌體讀出／寫入尚未實作或實測。完整來龍去脈見 [PM 經驗交接](history/2026-12-01_PM_PROJECT_HANDOFF_zh-TW.md)、[DEV 技術原回報](history/2026-12-01_DEV_TECHNICAL_HANDOFF_zh-TW.md)、[DEV 下一步](MSU2_MINI_DEV_NEXT_STEPS_20261201_zh-TW.md)與[外部來源研究](MSU2_MINI_EXTERNAL_EVIDENCE_20261201_zh-TW.md)。
+最新補記：2026-12-02。下方 11/18 的表格保留為當時快照；此處列出之後的新證據與工作方向。產品仍是原生 macOS 工程開發版本，MCU 韌體讀出／寫入尚未實作或實測。完整來龍去脈見 [PM 經驗交接](history/2026-12-01_PM_PROJECT_HANDOFF_zh-TW.md)、[DEV 技術原回報](history/2026-12-01_DEV_TECHNICAL_HANDOFF_zh-TW.md)、[DEV 下一步](MSU2_MINI_DEV_NEXT_STEPS_20261201_zh-TW.md)與[外部來源研究](MSU2_MINI_EXTERNAL_EVIDENCE_20261201_zh-TW.md)。
+
+12/2 RECOVERY-01 加入串流故障後的[裝置識別與影格恢復門檻](ARCHITECTURE_zh-TW.md#串流故障後重連)。待實機確認 USB 識別是否可取得、逾時後首張新全幅是否可見，以及長時間恢復率。新版仍使用既有 ACK 前綴，無法辨識恰好在新 window 等待時抵達的舊 ACK。
 
 | 2026-12-01 新證據／方向 | 目前判斷 |
 | --- | --- |

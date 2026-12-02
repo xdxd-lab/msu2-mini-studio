@@ -36,7 +36,8 @@ namespace msu2app {
 //   capture  source        capture_us (Source::get duration), slots_missed_now,
 //                          slots_missed_total, queue_replaced_total
 //   frame    take          queue_age_us, take_wait_us, id_gap, gaps_total, capture_us
-//   frame    pause|stale   dropped before processing (pause change / captured before resume)
+//   frame    pause|stale   dropped before processing (pause change, resume cutoff,
+//                          or recovery cutoff for the source read / desktop callback)
 //   frame    plan          patches, wire_bytes, changed_pixels, plan_us (RGB565 conversion + plan)
 //   frame    replan_full   patches, wire_bytes, changed_pixels after idle renewal
 //   patch    rect          x, y, width, height, payload_bytes, pages; result = raw|pair
@@ -44,7 +45,8 @@ namespace msu2app {
 //                          frame_us runs from processing start to completion, excluding an
 //                          idle-renewal handshake; ack/write/bytes cover completed patches only
 //   renewal  idle          begin: idle_ms; ok: handshake_us, version; failed: handshake_us
-//   reconnect attempt      attempt (1..3), delay_ms (begin only)
+//   reconnect attempt      attempt (1..3), delay_ms (begin only);
+//                          result = begin|ok|failed|aborted
 //   error    ack_timeout|transport_error   classification as counted in Snapshot
 // "captured" is the steady_clock time when Source::get returned. For desktop
 // capture that is a copy of the latest ScreenCaptureKit frame, not its PTS or

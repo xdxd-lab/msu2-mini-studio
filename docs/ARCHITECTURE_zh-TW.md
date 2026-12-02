@@ -60,6 +60,13 @@ ready -> downloading
 
 閒置超過 4500 ms 後，下一次傳送前會重新驗證同一連線：先等 MSN banner，再確認 MSNCN。這是應用層的保守門檻，不是量測到的韌體常數。
 
+### 串流故障後重連
+
+- window ACK 逾時時，Session 在該次 window 的 payload 開始前失效。Controller 清除畫面參考，依序釋放 Session、transport 和 lease。
+- 啟用自動重連時，原連線須有唯一的 USB VID／PID／序號。每次退避 0.5、1、2 秒後檢查原埠。重新開埠前後比對裝置識別，再等待 MSN banner 和完整 MSNCN echo。Stop 可取消退避。
+- 握手完成時記下恢復門檻。早於門檻開始的來源讀取一律丟棄，桌面還要等到晚於門檻的 ScreenCaptureKit callback，避免採用快取舊畫面。首張新影格用全幅重建參考，主機傳輸成功後才恢復差分並重設連續重試額度。
+- 舊 window ACK 的 `02 03` 前綴不會通過 MSN／MSNCN 驗證，送新 window 前也會清除已排入的 RX 資料。若舊 ACK 晚到新 window 的等待區間，既有協定沒有序號可辨別來源。
+
 ## 串流資料流
 
 ```text
