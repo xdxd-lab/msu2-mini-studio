@@ -13,6 +13,7 @@
 | MSU2 Mini 規格、外部程式與韌體工具來源 | [2026-12-01 研究索引](MSU2_MINI_EXTERNAL_EVIDENCE_20261201_zh-TW.md) |
 | MCU 映像來源、HEX／BIN 比對與讀回限制 | [2026-12-02 MCU 讀回研究](MSU2_MINI_MCU_READBACK_20261202_zh-TW.md) |
 | MCU 備份可行性、實板證據與停止條件 | [2026-12-02 MCU 備份可行性](MSU2_MINI_MCU_BACKUP_SURVEY_20261202_zh-TW.md) |
+| 實板 MCU、歷史 USB 身分與韌體查核 | [2026-12-02 MCU 實板查核](MSU2_MINI_MCU_CONFIRM_20261202_zh-TW.md) |
 | 12/1 決策與逐輪技術紀錄 | [PM 經驗交接](history/2026-12-01_PM_PROJECT_HANDOFF_zh-TW.md)、[DEV 技術原回報](history/2026-12-01_DEV_TECHNICAL_HANDOFF_zh-TW.md) |
 | 串流恢復與 MCU 新路線 | [DEV 下一步](MSU2_MINI_DEV_NEXT_STEPS_20261201_zh-TW.md) |
 | 模組與執行期規則 | [架構](ARCHITECTURE_zh-TW.md) |
