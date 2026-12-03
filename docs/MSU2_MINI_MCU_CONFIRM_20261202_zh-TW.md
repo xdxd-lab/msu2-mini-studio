@@ -9,6 +9,12 @@
 | 當前韌體身分 | 舊 checkout 2026-10-10 實機 trace 收到 `00 4d 53 4e 30 31`，並記錄 `MSNCN` 送出與 echo。10-11 最小握手再次記錄 `firmware_banner=1`，而 `MINI_160x80` 是主機選定型號。Session 將兩個 ASCII 數字解析成十進位整數。 [歷史驗證摘要](../msu2_macos_app/VALIDATION_zh-TW.txt) · [Session 實作](../msu2_linux_v0_3/src/session.cpp#L130) | **歷史協定已觀察，現行 build 未知。** 未找到把 `MSN01` 或 `bcdDevice` 對應到墨砺 release、原始映像或雜湊的資料，亦無法從舊紀錄證明目前板上映像未變。 |
 | 相符原廠還原映像是否存在 | 重查墨砺 Gitee 公開 `master`，7 節點，`truncated: false`；發行 API 為空。指南印刷頁 4 的更新畫面出現 `MSU2_MINI_Firmware_V1.1` 檔名線索。以此名稱再搜尋，未找到可核實的公開下載或雜湊。作者 LITE 頁的 MCU 映像對應 LITE；Reset 附件用途仍待作者確認。第三方 1.0.9 是採 FE0D 的獨立實作。 [墨砺公開檔案樹](https://gitee.com/api/v5/repos/mo-li-gong/msu2-series-usb-screen/git/trees/master?recursive=1) · [發行 API](https://gitee.com/api/v5/repos/mo-li-gong/msu2-series-usb-screen/releases) · [LITE 作者頁](https://oshwhub.com/einx/msu2_lite_pcb) · [第三方協定](https://raw.githubusercontent.com/hsushjk/Open_MSU2_MINI/74d3c6309fe6b454471d49c04b0ff4deec7abdca/PROTOCOL.md) | **未確認存在與實板相符的映像。** 此結論限查閱的公開範圍，供應商私下出貨或服務檔案待查。 |
 
+## 2026-12-03 補記｜量產品標示
+
+使用者口述手上量產品可見 `MoriAteliers`、`MN:MSU2M24Q3`、`RISC_V-48MHz`。口述板號與墨砺 v1.10 指南第 15 頁 PCB 底部仿真圖的 `MN:MSU2M-24Q3` 近似匹配，口述字串在 `MSU2M` 和 `24Q3` 之間少一個連字號（`-`）。同頁原理圖 U1 標示 `CH32X033F8P6`。使用者所述標示位於實物何處、實物印字是否確實省略連字號，仍未經照片核對。 [墨砺指南 Mini 硬體頁](https://gitee.com/mo-li-gong/msu2-series-usb-screen/raw/master/说明文档/使用及开发指南-MSU2系列可编程USB屏幕_20241102224357.pdf#page=15)
+
+QA1n 在新舊兩個 checkout 及 `Projects` 搜尋，未找到可歸屬手上實板且能清楚辨識標示的照片。QA2n 查閱網路來源，未找到清晰的量產板實拍。原廠頁面的 PCB 底部圖為仿真圖。口述與設計圖的相似度提供板型比對線索，實板版次、MCU 頂標、讀保護及現行韌體版本仍未確認。
+
 ## 驗證順序
 
 1. 先取得能綁定目標板的正反面與 MCU 頂標清晰照片，記錄 PCB 絲印及可辨識的版次。印字模糊、照片歸屬不明或與供應商資料衝突就保留未知。請供應商依版次及出貨紀錄提供現行版本對照，並確認指南截圖的 V1.1 與哪些 PCB 版次相符，再提供原廠還原檔來源、適用版次、SHA-256、涵蓋範圍及復原程序。沒有明確板型對應的檔案不進入驗證。
