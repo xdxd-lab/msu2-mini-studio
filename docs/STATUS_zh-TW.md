@@ -1,5 +1,15 @@
 # 現況與待辦
 
+## 2026-12-05 進度與待驗
+
+- **已合併。** [PR #11](https://github.com/xdxd-lab/msu2-mini-studio/pull/11)（`62a65f9`）整合 Pair window ACK 逾時恢復、診斷 writer overflow、Flash 讀回取消及 MCU 研究頁。[PR #12](https://github.com/xdxd-lab/msu2-mini-studio/pull/12)（`66d2a24`）補同一串流觸發診斷 overflow 與 Pair 逾時恢復的整合案例，以及 ACK 證據界線。[PR #13](https://github.com/xdxd-lab/msu2-mini-studio/pull/13) 將 MCU 備份、實板及韌體候選研究合併至 `main` 的 `6a542d195ddf8b55f2e4cb5f2df58ce86ac73b65`，PR head `911c936` 的兩項離線 CI 均通過。
+- **離線驗證。** Pair 逾時後同識別裝置重連與全幅重建、診斷 overflow 後持續送幀及排空，以及素材 Flash 寫入 100 頁後於讀回第一頁取消，均由假傳輸或假 Flash 驗證。主機用於判斷 ACK 的 `02 03` 前綴本身無交易識別，實機完整回覆格式及晚到 ACK 能否可靠歸屬仍未知。
+- **MCU 與素材 Flash。** V1.2 是第三方保存的 HEX，已下載至 Git 忽略的本機結果目錄。檔案 61,435 bytes，SHA-256 為 `13f522369e715c5de557fa149402cb0e1269dfa60461fe6e33117eb039d2b7ff`，Git blob 與來源樹相符。Intel HEX checksum 全數通過，解碼後 21,832 bytes 位於 `0x0000–0x5547`，連續且無重疊。V1.1 有第三方記錄的 HEX 與解碼指紋。板上 MCU 精確料號、讀保護、現行 build、相符原廠出廠映像與可還原性仍未知。口述 `P25Q80SU` 對應外部 SPI NOR 的候選料號，其內容與 MCU 內部程式分屬不同儲存區。 [MCU 確認報告](MSU2_MINI_MCU_CONFIRM_20261202_zh-TW.md) · [備份可行性調查](MSU2_MINI_MCU_BACKUP_SURVEY_20261202_zh-TW.md)
+- **本機資源探針。** 未推送分支 `dev/diag-resource-integrate-20261202`（`635c697`）收錄已有離線量測的探針。單輪 120 秒使用假來源與假傳輸，關閉診斷與 sanitizer，送出 3,601 幀，ACK 逾時與傳輸錯誤均為 0。RSS 起點／取樣峰值／解構後為 8,503,296／10,043,392／9,994,240 bytes，約一秒區間的 CPU 平均峰值為 4.72%。FD 與執行緒在解構後回到起點 4／1，disconnect 後假傳輸與租約均已釋放。原始單輪資料留在本機 `results/diag06-resource-probe-20261202/qa3-final2/evidence/`，長期資源穩定性仍待驗。
+- **仍待實機／正式驗收。** 最新版本的 USB 裝置識別、LCD 畫面與更新率、Pair ACK 逾時後實際恢復及晚到回覆、素材 Flash 寫入、真實磁碟故障、長時間運行及正式 App 均未驗收。既有被動 USB 枚舉只記錄裝置描述欄位。
+
+## 2026-12-02 補記（保留原快照）
+
 最新補記：2026-12-02。下方 11/18 的表格保留為當時快照；此處列出之後的新證據與工作方向。產品仍是原生 macOS 工程開發版本，MCU 韌體讀出／寫入尚未實作或實測。完整來龍去脈見 [PM 經驗交接](history/2026-12-01_PM_PROJECT_HANDOFF_zh-TW.md)、[DEV 技術原回報](history/2026-12-01_DEV_TECHNICAL_HANDOFF_zh-TW.md)、[DEV 下一步](MSU2_MINI_DEV_NEXT_STEPS_20261201_zh-TW.md)與[外部來源研究](MSU2_MINI_EXTERNAL_EVIDENCE_20261201_zh-TW.md)。
 
 12/2 RECOVERY-01 加入串流故障後的[裝置識別與影格恢復門檻](ARCHITECTURE_zh-TW.md#串流故障後重連)。待實機確認 USB 識別是否可取得、逾時後首張新全幅是否可見，以及長時間恢復率。新版仍使用既有 ACK 前綴，無法辨識恰好在新 window 等待時抵達的舊 ACK。
