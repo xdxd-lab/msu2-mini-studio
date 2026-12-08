@@ -16,7 +16,7 @@
 
 ## 30 分鐘 diagnostics level 1 長跑
 
-條件為 macOS 27.2 arm64、非 sanitizer、moving pattern、30 FPS、Pair 全幅假傳輸即時 ACK。時長與診斷等級分別以 probe 的引數 `1800 1` 指定；可重做的建置及執行指令見[資源探針說明](../../RESOURCE_PROBE_zh-TW.md)。探針明確等待 disconnect 完成後才取樣，避免將排隊中的非同步斷線請求誤判為未釋放資源。
+條件為非 sanitizer、moving pattern、30 FPS、Pair 全幅假傳輸即時 ACK。本工作階段啟動核對的環境為 macOS 27.2 arm64；長跑未另存獨立 OS／架構快照，不能將啟動核對當成該輪完整環境紀錄。時長與診斷等級分別以 probe 的引數 `1800 1` 指定；可重做的建置及執行指令見[資源探針說明](../../RESOURCE_PROBE_zh-TW.md)。探針明確等待 disconnect 完成後才取樣，避免將排隊中的非同步斷線請求誤判為未釋放資源。
 
 - `samples.csv` 有 1,800 筆 active 樣本，顯示時長 1.00663–1800.0 秒；相鄰間隔依輸出精度為 0.99–1.02 秒。另有 baseline、Stop 保留連線及 disconnect 樣本；解構後指標記錄於 summary。
 - 最終送出 54,001 幀，主機記錄 1,789,768,182 wire bytes；每個相鄰 active 樣本的送幀計數均增加。ACK timeout 與 transport error 均為 0，沒有觀察到串流中斷或恢復事件，不能據此評估故障恢復能力。
