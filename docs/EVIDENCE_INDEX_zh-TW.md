@@ -1,5 +1,8 @@
 # 證據索引與公開界線
 
+2026-12-09 建置清理盤點：[精確候選與證據界線](evidence/2026-12-09/README.md)。列出可追溯離線 suite 的 binary／dSYM 相對路徑與逐檔 SHA256，區分已完成的純物件清理與尚未執行的候選；raw 發布方式另案處理。
+
+
 更新補記：2026-12-01。本頁說明[現況](STATUS_zh-TW.md)中各項結論的證據放在哪裡、哪些已公開（去識別化精選副本）、哪些只留在原工作機器，以及接手者如何取得或重做。下方 11/18 清單保留歷史原貌；新增 Pair24 三輪原始資料仍只在本機 `results/macos/pair_01_20261201/`，Git 目前只保存[PM 經驗交接](history/2026-12-01_PM_PROJECT_HANDOFF_zh-TW.md)、[DEV 技術報告](history/2026-12-01_DEV_TECHNICAL_HANDOFF_zh-TW.md)與[外部研究](MSU2_MINI_EXTERNAL_EVIDENCE_20261201_zh-TW.md)的摘要、來源及判讀界線，無原始 CSV、RX、可執行檔或 MCU 映像。乾淨 clone 不能從摘要重算三輪結果；需向原機器取得相應目錄和雜湊清單。
 
 ## 公開與未公開
