@@ -218,6 +218,72 @@ void test_failure_and_cancellation() {
     }
 }
 
+// Test-only replay recipe: the product has no arbitrary-range restore entry point.
+// Overlapping fixed-size image plans can reconstruct this 112-page fake envelope;
+// this proves the host primitives in a page-exact model, not physical erase safety.
+void test_backup_replay_and_full_neighbor_preservation() {
+    using namespace msu2app;
+    FakeFlash fake;
+    for (std::size_t i = 0; i < fake.memory.size(); ++i)
+        fake.memory[i] = static_cast<std::uint8_t>((i * 29 + (i / 256) * 13 + i / 65536) & 255);
+    const auto original = fake.memory;
+    const auto plan = plan_at(3826);
+    constexpr std::uint32_t envelope_page = 3824;
+    constexpr std::size_t envelope_bytes = 112 * 256;
+    const auto backup = read_flash_bytes(fake, envelope_page * 256, envelope_bytes, success_timeout);
+    check(std::equal(backup.begin(), backup.end(), original.begin() + envelope_page * 256),
+          "backup must match every original envelope byte");
+    const auto result = execute_flash(fake, plan, success_options());
+    check(result.pages_written == 100 && result.bytes_verified == flash_image_bytes && !result.cancelled,
+          "patterned fixture must complete full write and readback");
+    auto expected = original;
+    std::copy(plan.rgb565.begin(), plan.rgb565.end(), expected.begin() + plan.start_page * 256);
+    check(fake.memory == expected, "every byte outside the image must be preserved in page-exact fake");
+
+    // Replay the saved bytes through real host erase/write/readback primitives,
+    // never by assigning fake.memory. The second plan overlaps by 88 pages.
+    for (const std::uint32_t offset : {0u, 12u}) {
+        const auto begin = backup.begin() + offset * 256;
+        const auto restore = make_flash_plan(std::vector<std::uint8_t>(begin, begin + flash_image_bytes),
+                                             envelope_page + offset);
+        const auto restored = execute_flash(fake, restore, success_options());
+        check(restored.pages_written == 100 && restored.bytes_verified == flash_image_bytes && !restored.cancelled,
+              "each fake backup replay window must be fully verified");
+    }
+    check(read_flash_bytes(fake, envelope_page * 256, envelope_bytes, success_timeout) == backup,
+          "full restored envelope readback must match saved backup");
+    check(fake.memory == original, "fake backup replay must restore the entire original memory");
+    std::cout << "Flash fake backup replay and full-memory neighbor preservation passed (test-only recipe)\n";
+}
+
+void test_cancelled_memory_boundaries() {
+    using namespace msu2app;
+    const auto plan = plan_at(3826);
+    for (const unsigned committed_pages : {0u, 1u, 50u, 100u}) {
+        FakeFlash fake;
+        const auto original = fake.memory;
+        bool stop = false;
+        const auto result = execute_flash(fake, plan, success_options(),
+            [&](const FlashProgress& p) {
+                // Erasing callback precedes the command; cancellation is observed
+                // after its reply, so zero commits still leaves erased bytes.
+                if ((committed_pages == 0 && p.phase == FlashPhase::erasing) ||
+                    (p.phase == FlashPhase::writing && p.completed == committed_pages)) stop = true;
+            }, [&] { return stop; });
+        check(result.cancelled && result.erase_completed && result.pages_written == committed_pages &&
+              result.bytes_verified == 0 && fake.commits == committed_pages,
+              "cancel must account for exactly the committed pages without verification");
+        auto expected = original;
+        std::fill_n(expected.begin() + plan.start_page * 256, flash_image_bytes, 0xFF);
+        std::copy_n(plan.rgb565.begin(), committed_pages * 256, expected.begin() + plan.start_page * 256);
+        check(fake.memory == expected, "cancel retains partial writes and erased remainder, preserving all neighbors");
+        const auto commands_after_cancel = fake.writes.size();
+        check(commands_after_cancel == 3 + committed_pages,
+              "cancel must send only two probes, erase, and completed commits");
+    }
+    std::cout << "Flash cancellation memory boundaries passed (0, 1, 50, 100 committed pages; fake only)\n";
+}
+
 void test_cancel_during_readback() {
     using namespace msu2app;
     constexpr std::size_t page_bytes = 256;
@@ -283,6 +349,8 @@ int main() {
         test_roundtrip_and_display();
         test_failure_and_cancellation();
         test_cancel_during_readback();
+        test_backup_replay_and_full_neighbor_preservation();
+        test_cancelled_memory_boundaries();
         std::cout << "Flash offline tests passed (fake transport; no hardware opened)\n";
         return 0;
     } catch (const std::exception& error) {
