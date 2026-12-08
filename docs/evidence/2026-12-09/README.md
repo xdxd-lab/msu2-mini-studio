@@ -12,7 +12,7 @@
 
 [BUILD_ARTIFACTS_SHA256.csv](BUILD_ARTIFACTS_SHA256.csv) 列出精確候選 780 個一般檔案、568,322,476 bytes（約 541.99 MiB）。`root_results/` 表示主專案的本機 results；`external_qa/` 表示同專案獨立 QA 資料根，其中 checkout 是 linked worktree，兄弟 results 在該 worktree 外。兩者僅供辨認原件，不是 clone 可取得的公開目錄。
 
-所有 CSV 項目仍是 `proposed-not-deleted`。SHA256 為本次事後盤點及核對值，只識別目前檔案，不冒稱原測試執行前後雜湊。CSV 自身 SHA256：`480e807b9bf410538cdbe4d759fafe5f94b14a94136a5852afc204a4902509fb`。
+所有 CSV 項目仍是 `proposed-not-deleted`。SHA256 為本次事後盤點及核對值，只識別目前檔案，不冒稱原測試執行前後雜湊。CSV 自身 SHA256：`715be0d33e56361db4219b236a635a0c574a49713ed7cf9a62588ed02481f1d1`。
 
 | 候選群組（只限 CSV 所列檔案） | 檔案數 | 邏輯 bytes | 來源識別 |
 | --- | ---: | ---: | --- |
