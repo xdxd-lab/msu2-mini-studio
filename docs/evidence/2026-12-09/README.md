@@ -64,3 +64,18 @@ root 批於 2026-12-09 03:15:44–03:16:58（UTC+8）執行，刪除／刪後驗
 以上數字來自本機 root／external 分批執行紀錄的去識別摘要；原始執行紀錄仍留本機，未直接上傳。先前純 `.o` 兩批的 251,785,408 bytes 另外計算；四批合計清除邏輯大小 820,107,884 bytes。邏輯大小不等同 APFS 快照、clone、壓縮等因素影響後的實際可用空間增量。
 
 本次只補記實際結果，沒有再次刪檔、操作硬體、修改 PR15 或合併任何 PR；raw CSV／log 的發布與後續處置仍待另案決定。公開摘要及候選檔案雜湊不能重建已刪 binary／dSYM，也不能取代原始量測資料。
+
+
+## 第二批例行建置檔清理前紀錄
+
+第二批精確清單為 [SECOND_BUILD_ARTIFACTS_SHA256.csv](SECOND_BUILD_ARTIFACTS_SHA256.csv)，992 個檔案、685,048,930 邏輯 bytes，涵蓋 248 個一般測試執行檔與 744 個配套 dSYM 成員。CSV 使用 LF，自身 SHA256 為 `e543d905061b740c5738516eabe977158f09a101045d2f4ee6011f0530a84dd7`。這是清理前候選紀錄，尚非實際清理結果。
+
+使用第一批相同路徑映射：`root_results/` 對應主專案 results；`external_qa/` 對應外部 QA 資料根。外部 FOLLOWUP 實際位於 `external_qa/checkout/results/FOLLOWUP-01-QA-20261202/`，不能省略 checkout。
+
+候選分布於 root 18 個 routine 群組及外部 FOLLOWUP 兩組。既有殘餘盤點標示 root 26 組，但明列路徑實為 25 組：18 routine 加 7 probe；本清單按實際檔案計數。root 七個 probe 與其符號、外部另一個獨立量測 probe 均排除。曾被整體盤點誤分類成 routine 的 14 個 `.cpp` 是來源快照，沒有列入本清單。
+
+每列保留目前檔案 hash、大小、類型、來源可證性與已知異常。未知來源明列 unknown，不能拿當前 checkout SHA 代替歷史來源，也不承諾精確重建。`first_batch_sha_match` 只表示與第一批某檔逐位元一致，不是來源證明。
+
+已知限制包括 `5e47f643` 首次 normal 缺退出碼、早期 FOLLOWUP timeout、下一輪編譯失敗，以及外部 FOLLOWUP 當次 source／command 不明；不將失敗或缺口改寫成成功。原始輸出與手改來源不在本清單。刪除 dSYM 會失去原 UUID 的精確符號化能力；未知來源／工具鏈也可能使原執行檔無法重建。
+
+本輪原有授權涵蓋此類普通建置檔：精確紀錄公開並核對後，可逐檔重核路徑、類型、hash、連結與占用再清理，變更項目跳過。不能刪父層 build／tests 或整個群組，raw、source、probe 及工作樹均不在本批。完成後另追加實際結果。
