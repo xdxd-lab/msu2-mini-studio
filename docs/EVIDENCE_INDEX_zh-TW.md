@@ -1,6 +1,6 @@
 # 證據索引與公開界線
 
-2026-12-09 建置清理紀錄：[精確清單、完成結果與證據界線](evidence/2026-12-09/README.md)。列出兩批例行 build 的歷史精確清單、第一批執行結果與第二批恢復後核對，並區分 root 缺原執行紀錄的界線。[raw／source 群組方案](evidence/2026-12-09/RAW_SOURCE_GROUP_PLAN_zh-TW.md) 僅公開安全群組 metadata；目前預設摘要、來源與群組 hash 落地後處理舊原件，原始 manifest／CSV／log 不公開。
+2026-12-09 建置清理紀錄：[精確清單、完成結果與證據界線](evidence/2026-12-09/README.md)。列出兩批例行 build 的歷史精確清單、第一批執行結果與第二批恢復後核對，並區分 root 缺原執行紀錄的界線。[raw／source 群組方案](evidence/2026-12-09/RAW_SOURCE_GROUP_PLAN_zh-TW.md) 僅公開安全群組 metadata；目前預設摘要、來源與群組 hash 落地後處理舊原件，原始 manifest／CSV／log 不公開。[30 分鐘 fake 長跑 raw-only 集合](evidence/2026-12-09/RAW_LONGRUN_SET_zh-TW.md) 固定首批私有精確清單 digest 及原件處置界線，尚未刪除原件。
 
 
 更新補記：2026-12-01。本頁說明[現況](STATUS_zh-TW.md)中各項結論的證據放在哪裡、哪些已公開（去識別化精選副本）、哪些只留在原工作機器，以及接手者如何取得或重做。下方 11/18 清單保留歷史原貌；新增 Pair24 三輪原始資料仍只在本機 `results/macos/pair_01_20261201/`，Git 目前只保存[PM 經驗交接](history/2026-12-01_PM_PROJECT_HANDOFF_zh-TW.md)、[DEV 技術報告](history/2026-12-01_DEV_TECHNICAL_HANDOFF_zh-TW.md)與[外部研究](MSU2_MINI_EXTERNAL_EVIDENCE_20261201_zh-TW.md)的摘要、來源及判讀界線，無原始 CSV、RX、可執行檔或 MCU 映像。乾淨 clone 不能從摘要重算三輪結果；需向原機器取得相應目錄和雜湊清單。
@@ -24,6 +24,8 @@
 每包的 `MANIFEST.csv` 逐檔記錄原件與輸出的 SHA256、位元組數及替換規則；`SCAN.txt` 為殘留敏感資訊掃描。未替換的檔案輸出 SHA 等於原件；替換過的檔案（如 `diagnostics.csv` 的 `rx_hex` 遮蔽）需取得原件才能逐位元組核對。各包 README 為公開說明，不列在 MANIFEST 中。這些副本提交後不再改寫；更正以新增附記或新日期目錄處理。
 
 ## 未公開的完整原件
+
+以下保留歷史原件政策；2026-12-09 明確選定的離線 raw-only 集合改依頁首連結的精確方案處理，其餘原件不由該集合推定可清理。
 
 `results/` 已列入 `.gitignore`。完整原件不公開的原因：其中含本機路徑、帳號與其他應用程式的視窗中繼資料，也含未經整理的失敗輪次；這些檔案保留做為追溯依據，**不刪除、不改寫**，也不因被忽略而視為可清理。
 
