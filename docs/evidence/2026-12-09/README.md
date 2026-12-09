@@ -1,6 +1,6 @@
 # 2026-12-09 離線證據與建置清理紀錄
 
-本頁保存清理前精確清單與清理後實際結果。清單先隨 [PR16](https://github.com/xdxd-lab/msu2-mini-studio/pull/16) 公開於 `e6bf27686c577f439017278ba7eaa55584571c0e`，核對遠端 CSV 雜湊後，PM／QA1 依本輪授權完成下列例行建置檔清理。PR16 仍為 Draft，未合併。盤點使用假傳輸測試既有檔案，沒有執行產品、開啟硬體或新增量測。完整原始輸出、CSV、日誌、來源快照／patch、備份及既有分析留本機；摘要與雜湊不代替原件。
+本頁保存清理前精確清單與清理後實際結果。清單先隨 [PR16](https://github.com/xdxd-lab/msu2-mini-studio/pull/16) 公開於 `e6bf27686c577f439017278ba7eaa55584571c0e`，核對遠端 CSV 雜湊後，PM／QA1 依本輪授權完成下列例行建置檔清理。PR16 仍為 Draft，未合併。盤點使用假傳輸測試既有檔案，沒有執行產品、開啟硬體或新增量測。建置清理階段的原始輸出、CSV、日誌、來源快照／patch、備份及既有分析原先留本機；後續明確選定的長跑 raw-only 五檔已清理，見本頁末段連結，其餘不由此推定。摘要與雜湊不代替原件。
 
 ## Git 狀態
 
@@ -98,4 +98,4 @@ root 的清理者、執行方式、時間及執行時跳過數無法由缺席路
 
 另見 [群組摘要與處置方案](RAW_SOURCE_GROUP_PLAN_zh-TW.md) 及 [群組快照 metadata](RAW_GROUP_SNAPSHOT.csv)。它們只公開群組層級資訊，不含原始逐檔 manifest 或 raw payload。目前預設先公開去識別摘要、來源與群組 hash 及不可重算界線，再處理本機舊非 main 原件，不公開原始 CSV／log；若使用者改選 raw 副本也上傳，再調整方案。混合快照 hash 不代表第二批清理後的 raw-only 集合；精確集合與公開紀錄落地前不刪 raw，source、probe 與未知原件分開處理。
 
-首批 raw-only 已另固定為 [30 分鐘 fake 長跑集合](RAW_LONGRUN_SET_zh-TW.md)，公開來源、結果、限制及精確私有清單 digest；本次只準備文件，原件尚未刪除。
+首批 raw-only 已另固定為 [30 分鐘 fake 長跑集合](RAW_LONGRUN_SET_zh-TW.md)，公開來源、結果、限制及精確私有清單 digest；QA1 已清理該精確集合 5 檔、49,743,913 邏輯 bytes，5/5 原路徑不存在；原 manifest／CSV 保留歷史快照，摘要不能重算已刪 raw。
