@@ -1,6 +1,6 @@
 # 證據索引與公開界線
 
-2026-12-09 建置清理紀錄：[精確清單、完成結果與證據界線](evidence/2026-12-09/README.md)。列出兩批例行 build 的歷史精確清單、第一批執行結果與第二批恢復後核對，並區分 root 缺原執行紀錄的界線。[raw／source 群組方案](evidence/2026-12-09/RAW_SOURCE_GROUP_PLAN_zh-TW.md) 僅公開安全群組 metadata，原始 manifest 不公開，raw 發布方式另案處理。
+2026-12-09 建置清理紀錄：[精確清單、完成結果與證據界線](evidence/2026-12-09/README.md)。列出兩批例行 build 的歷史精確清單、第一批執行結果與第二批恢復後核對，並區分 root 缺原執行紀錄的界線。[raw／source 群組方案](evidence/2026-12-09/RAW_SOURCE_GROUP_PLAN_zh-TW.md) 僅公開安全群組 metadata；目前預設摘要、來源與群組 hash 落地後處理舊原件，原始 manifest／CSV／log 不公開。
 
 
 更新補記：2026-12-01。本頁說明[現況](STATUS_zh-TW.md)中各項結論的證據放在哪裡、哪些已公開（去識別化精選副本）、哪些只留在原工作機器，以及接手者如何取得或重做。下方 11/18 清單保留歷史原貌；新增 Pair24 三輪原始資料仍只在本機 `results/macos/pair_01_20261201/`，Git 目前只保存[PM 經驗交接](history/2026-12-01_PM_PROJECT_HANDOFF_zh-TW.md)、[DEV 技術報告](history/2026-12-01_DEV_TECHNICAL_HANDOFF_zh-TW.md)與[外部研究](MSU2_MINI_EXTERNAL_EVIDENCE_20261201_zh-TW.md)的摘要、來源及判讀界線，無原始 CSV、RX、可執行檔或 MCU 映像。乾淨 clone 不能從摘要重算三輪結果；需向原機器取得相應目錄和雜湊清單。

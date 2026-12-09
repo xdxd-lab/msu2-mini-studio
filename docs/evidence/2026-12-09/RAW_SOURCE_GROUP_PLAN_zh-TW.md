@@ -1,6 +1,6 @@
 # raw／source 群組摘要與處置方案
 
-本頁及 [RAW_GROUP_SNAPSHOT.csv](RAW_GROUP_SNAPSHOT.csv) 只公開去識別群組 metadata，不含原始逐檔 manifest、本機絕對路徑、raw payload 或來源封存內容。CSV 為 LF，自身 SHA256 為 `6c586e2605c3944b71ec05153525234186b8c1d6d55b0075bcf2333171452f0f`。這是可審查分組，沒有據此刪除 raw 或 source。
+本頁及 [RAW_GROUP_SNAPSHOT.csv](RAW_GROUP_SNAPSHOT.csv) 只公開去識別群組 metadata，不含原始逐檔 manifest、本機絕對路徑、raw payload 或來源封存內容。CSV 為 LF，自身 SHA256 為 `6c586e2605c3944b71ec05153525234186b8c1d6d55b0075bcf2333171452f0f`。依使用者本輪指示，目前預設以去識別結果摘要、來源及群組 hash 留紀錄後處理本機舊非 main 原件，不公開原始 CSV／log；本次文件更新沒有刪除 raw 或 source。
 
 ## 歷史快照不是當前 raw 容量
 
@@ -38,6 +38,6 @@ PR15 三組分別是：`resource-longrun-20261208` 的 `22cc551` 30 分鐘 diagn
 - **僅摘要＋hash 後處理原件**：先公開摘要、來源界線、精確集合 hash 及能力損失，再按使用者選定範圍處理。GitHub 無法從摘要或 hash 還原、重算或重新判讀原始量測。
 - **另上傳 raw 副本**：先審查選定文字與影像、做內容去識別，保存原／輸出 hash 與替換規則，只上傳審核副本；確認遠端後才處理選定本地原件。
 
-上述 raw 發布細節仍待決定。本頁不是 raw 或 source 刪除清單，也不表示模式掃描命中的本機路徑／疑似人名已被替換。第三方 MCU 候選不能宣稱為 factory 備份或已驗可還原映像。
+目前採第一種方案；若使用者之後改選 raw 副本也上傳，再調整方案。CSV 的 `raw_choice_pending` 建議文字保留分組審查時點狀態，現行預設以本段為準，不構成無限等待 raw 選項或 PR15 合併的理由。本頁不是逐檔 raw／source 刪除清單：仍須固定精確集合、另計其 hash 並確認 GitHub 紀錄落地後才執行。本頁也不表示本機路徑／疑似人名已被替換。第三方 MCU 候選不能宣稱為 factory 備份或已驗可還原映像。
 
 source.tar、patch／快照、helper、未推送 refs 不在本 raw 集合；如不需保留精確重建能力，可另以來源識別、差異及 hash 記錄後提出獨立清單，不因舊 SHA 無限期保留，也不將唯一手改來源誤當一般日誌。

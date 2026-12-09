@@ -96,4 +96,4 @@ root 的清理者、執行方式、時間及執行時跳過數無法由缺席路
 
 ## raw／source 的下一步
 
-另見 [群組摘要與處置方案](RAW_SOURCE_GROUP_PLAN_zh-TW.md) 及 [群組快照 metadata](RAW_GROUP_SNAPSHOT.csv)。它們只公開群組層級資訊，不含原始逐檔 manifest 或 raw payload；是否另上傳去識別 raw 副本仍待決定。混合快照 hash 不代表第二批清理後的 raw-only 集合，source、probe 與未知原件分開處理。
+另見 [群組摘要與處置方案](RAW_SOURCE_GROUP_PLAN_zh-TW.md) 及 [群組快照 metadata](RAW_GROUP_SNAPSHOT.csv)。它們只公開群組層級資訊，不含原始逐檔 manifest 或 raw payload。目前預設先公開去識別摘要、來源與群組 hash 及不可重算界線，再處理本機舊非 main 原件，不公開原始 CSV／log；若使用者改選 raw 副本也上傳，再調整方案。混合快照 hash 不代表第二批清理後的 raw-only 集合；精確集合與公開紀錄落地前不刪 raw，source、probe 與未知原件分開處理。
