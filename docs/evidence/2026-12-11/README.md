@@ -13,3 +13,9 @@ source-02 原 tar：6,275,584 bytes，SHA256 `5df6e9794c6b16d5848d297659dab371ff
 清理原tar後，公開hash或來源payload不能重建原6,275,584-byte封存位元、tar headers／成員排列。公開來源未保存或不承諾還原原mtime、xattr／resource fork及每份290個AppleDouble sidecars。公開恢復承諾僅限來源payload內容、mode及內部symlink；不承諾工具鏈、原binary／UUID或原量測重現。未發現上述封存metadata為本次來源恢復必要依賴的證據，但這不等於metadata已另備份。
 
 這是對先前保留條件的後續補記，保留歷史敘述。C批的遠端來源保全前提已滿足；本次文件沒有清理A／B／C任何原件。兩tar可在本補記公開並核驗、當前逐檔檢查通過後，按精確清單分批處置；本補記不代表已刪。probe與expanded副本另有獨立預檢及完成紀錄，不從tar結果推定其清理狀態。原權利與授權界線不變。
+
+## B批展開來源中的測試圖片副本
+
+B批兩個展開來源集合各包含24個 `manual_test_kit/images` 來源樹測試素材，共48個一般檔、1,162,722邏輯bytes；這48檔已包括在B批616一般檔／11,022,208 bytes及三批650一般檔合計內，不能再加算。48/48逐檔與對應tar及固定GitHub base＋overlay重建樹的size／SHA／mode相同，是可恢復來源樹中的重複副本；不是其他raw／QA影像或可能實機畫面。
+
+本次候選只涵蓋私有B精確manifest所列的這48檔，不表示所有images都可刪。其他影像、可能實機畫面、未知素材與未選集合仍排除。B前提可採保留且核驗對應tar，或已實取並核驗遠端來源重建；展開的.git等非payload metadata不在來源恢復承諾。B與C仍須分批預檢及記錄，本頁沒有執行清理。

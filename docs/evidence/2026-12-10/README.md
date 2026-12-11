@@ -1,6 +1,6 @@
 # 舊文字 raw／報告的精確集合紀錄
 
-本頁延續 [12/9 raw／source 方案](../2026-12-09/RAW_SOURCE_GROUP_PLAN_zh-TW.md)，針對舊非 main 輪次及 PR15 系列其餘原件，固定私有逐檔集合並公開去識別的來源、結果界線與集合 hash。原件已於公開固定集合後分兩段清理，2026-12-11獨立QA1最終核驗PASS；詳見[實際完成紀錄](legacy-artifacts/OLD_TEXT_CLEANUP_COMPLETION.md)。本次補記沒有再次刪除、重跑產品測試或操作硬體。PR15、PR16 均按未合併候選處理，不把舊實驗改標為目前 main 或後續整合版本的直接驗證。
+本頁延續 [12/9 raw／source 方案](../2026-12-09/RAW_SOURCE_GROUP_PLAN_zh-TW.md)，針對舊非 main 輪次及 PR15 系列其餘原件，固定私有逐檔集合並公開去識別的來源、結果界線與集合 hash。原件已於公開固定集合後分兩段清理，2026-12-11獨立QA1最終核驗PASS；詳見[實際完成紀錄](legacy-artifacts/OLD_TEXT_CLEANUP_COMPLETION.md)。本次補記沒有再次刪除、重跑產品測試或操作硬體。PR15已於2026-12-11合併至main `8952053a874b4d9c86c175624df17271c9f4525f`；PR16仍為未合併候選。舊實驗仍歸原來源，不改標為目前main或後續整合版本的直接驗證。
 
 ## 選集邊界
 
