@@ -2,7 +2,7 @@
 
 ## 2026-12-11 合併與證據保全補記
 
-PR15的head `de383189ddb3056652eae041b7a4d5740987f2ff` 已合併至main `8952053a874b4d9c86c175624df17271c9f4525f`；下方12/8『不代表PR已合併』及原件留存是當時快照。後續指定的[長跑五份raw](evidence/2026-12-09/RAW_LONGRUN_SET_zh-TW.md)與[舊文字集合](evidence/2026-12-10/legacy-artifacts/OLD_TEXT_CLEANUP_COMPLETION.md)已清理，原量測不能由摘要重算；[probe／expanded／tar來源保全補記](evidence/2026-12-11/README.md)記錄遠端來源重建PASS；[A／B已清648一般檔＋2symlink](evidence/2026-12-11/AB_CLEANUP_COMPLETION_zh-TW.md)，原摘要mode仍EXECUTING而journal已完成post-audit，原始紀錄保留不改。C兩tar尚保留，等待具體授權及清前檢查；PR16（head `f84cdc75da97b8b99055df4349eb77f847d2ffc2`）已合併至main `23a10e909337dcf9726098e372916d95b45de2bd`。歷史測試仍歸原SHA，不因合併變成main直接做過30分鐘長跑或實機驗收。
+PR15的head `de383189ddb3056652eae041b7a4d5740987f2ff` 已合併至main `8952053a874b4d9c86c175624df17271c9f4525f`；下方12/8『不代表PR已合併』及原件留存是當時快照。後續指定的[長跑五份raw](evidence/2026-12-09/RAW_LONGRUN_SET_zh-TW.md)與[舊文字集合](evidence/2026-12-10/legacy-artifacts/OLD_TEXT_CLEANUP_COMPLETION.md)已清理，原量測不能由摘要重算；[probe／expanded／tar來源保全補記](evidence/2026-12-11/README.md)記錄遠端來源重建PASS；[A／B已清648一般檔＋2symlink](evidence/2026-12-11/AB_CLEANUP_COMPLETION_zh-TW.md)，原摘要mode仍EXECUTING而journal已完成post-audit，原始紀錄保留不改。[C兩tar已於2026-12-12精確清理](evidence/2026-12-12/README.md)，共2檔／12,551,168邏輯bytes，獨立事後核驗通過，原tar位元及metadata不能由來源payload還原；PR16（head `f84cdc75da97b8b99055df4349eb77f847d2ffc2`）已合併至main `23a10e909337dcf9726098e372916d95b45de2bd`。歷史測試仍歸原SHA，不因合併變成main直接做過30分鐘長跑或實機驗收。
 
 ## 2026-12-08 離線驗證補記
 
