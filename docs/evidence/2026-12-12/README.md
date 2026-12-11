@@ -1,5 +1,7 @@
 # C批兩份來源封存清理完成
 
+同日另見[已交付 checkout 與本機 refs 完成紀錄](LOCAL_CHECKOUT_CLEANUP_zh-TW.md)，以及[r3 patch／helper 歷史實際內容保存](remaining-sources/README_zh-TW.md)。後者原件仍保留，與本頁兩 tar 已清狀態分開。
+
 2026-12-12。使用者具體授權後，依固定私有兩檔manifest處置source-01、source-02原tar，各6,275,584 bytes，合計2檔、12,551,168邏輯bytes。此為選定檔案大小，不代表APFS實際釋放量。候選CSV與原hash是歷史快照，不能據此認定兩tar目前仍存在。
 
 私有TWO_SOURCE_TARS.csv digest：`f3e0f97e0a1a03b8560af0213b34e9164362a512cdaa054b9628167bf5baf598`。source-01原SHA256 `f67429f2439634dfd0b466bcadad354292507bc2483f0ed3a718a86ec5d56cf3`；source-02原SHA256 `5df6e9794c6b16d5848d297659dab371ffb1b1d52b59622c9670949e2e8dd02e`。私有逐檔路徑及含本機資訊的原始journal不公開。
