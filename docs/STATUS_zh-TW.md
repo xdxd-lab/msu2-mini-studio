@@ -1,5 +1,11 @@
 # 現況與待辦
 
+## 2026-12-12 晚到 ACK 的離線對照
+
+假傳輸先讓 A 的 window 等待逾時，再讓 B 完成握手、清除輸入並寫出新 window。此時若只交付 A 的合成回覆 `02 03 07 00 00 00`，主機仍會匹配 `02 03` 並寫出 B 的 payload。[Session 測試](../msu2_macos_app/tests/test_session_trace.cpp)對照同樣內容的新回覆、跨兩次讀取的前綴、沒有回覆、不連續的前綴與清除前已到的舊回覆。單次輪詢暫無資料時，主機可在原期限內繼續等待。
+
+[Controller 測試](../msu2_macos_app/tests/test_controller_edges.cpp)的 `pair-after-discard` 案例沿用同一假裝置識別。首次重連後，只交付舊回覆時，主機把新全幅記為已送出。完全沒有回覆時，該 window 等待逾時且沒有寫出 payload。兩案都由測試端指定回覆來源。主機的成功計數無法證明回覆屬於新 window、裝置收到資料或 LCD 已恢復顯示。實機是否出現這個時序與發生頻率仍待驗。
+
 ## 2026-12-11 合併與證據保全補記
 
 PR15的head `de383189ddb3056652eae041b7a4d5740987f2ff` 已合併至main `8952053a874b4d9c86c175624df17271c9f4525f`；下方12/8『不代表PR已合併』及原件留存是當時快照。後續指定的[長跑五份raw](evidence/2026-12-09/RAW_LONGRUN_SET_zh-TW.md)與[舊文字集合](evidence/2026-12-10/legacy-artifacts/OLD_TEXT_CLEANUP_COMPLETION.md)已清理，原量測不能由摘要重算；[probe／expanded／tar來源保全補記](evidence/2026-12-11/README.md)記錄遠端來源重建PASS；[A／B已清648一般檔＋2symlink](evidence/2026-12-11/AB_CLEANUP_COMPLETION_zh-TW.md)，原摘要mode仍EXECUTING而journal已完成post-audit，原始紀錄保留不改。[C兩tar已於2026-12-12精確清理](evidence/2026-12-12/README.md)，共2檔／12,551,168邏輯bytes，獨立事後核驗通過，原tar位元及metadata不能由來源payload還原；PR16（head `f84cdc75da97b8b99055df4349eb77f847d2ffc2`）已合併至main `23a10e909337dcf9726098e372916d95b45de2bd`。歷史測試仍歸原SHA，不因合併變成main直接做過30分鐘長跑或實機驗收。
@@ -62,7 +68,7 @@ Pair ACK 的證據界線：目前可確認主機以 `02 03` 前綴判斷 ACK，�
 | 11/15 GUI，桌面 Raw 全幅 24 FPS，18 秒 | 送出 440 幀，無 ACK 逾時 | GUI 與外層使用不同鎖目錄，不算合格的共用鎖試驗 |
 | 11/15 GUI，桌面 Raw 30 FPS | 送出 1584 幀，無 ACK 逾時 | App 本身留在前景、串流長度不受控，不能作 30／60 對照 |
 | 11/05 Pair，全幅、目標 24 FPS（01） | 成功 36 幀後下一個 window ACK 等待約 3 秒逾時；逾時期間 RX 0 bytes，也沒有裝置閒置時通常會出現的 banner | 根因未知；之後重新開埠可握手，不代表逾時當下可恢復 |
-| 10/31 Pair，全幅、目標 28 FPS（01） | 兩次短測分別成功 50／56 幀後 window ACK 逾時，逾時期間分別收到 12 B 與 210 B 未知內容 | 與 11/05 的前兆及 RX 特徵不同，不能當作同一機制；未知內容未保存，無法分類 |
+| 10/31 Pair，全幅、目標 28 FPS（01） | 兩輪都在等待 window ACK 時逾時。[重新插拔後的試次](history/STREAM_DIAGNOSTIC_RESULTS_20261031_zh-TW.md)成功送出 50 幀，下一次等待期間收到 210 B。[啟用接收分類的試次](history/handoff/README_交接入口_20261105.md)成功送出 56 幀，下一次等待期間收到 12 B。 | 與 11/05 的前兆及 RX 特徵不同，不能當作同一機制；未知內容未保存，無法分類 |
 | 10/17 素材圖片下載 | 曾完成唯讀下載 | 不代表擦寫、相鄰資料保留或斷電持久性已驗收 |
 
 11/17 兩輪的共同限制：沒有前景守門，桌面內容未固定；螢幕錄製權限沿用先前狀態，未另行記錄；CLI 結束時印出的 `host_fps=0` 是停止後的快照，不採用；序列埠鎖（flock）的執行中狀態未保存，只有前後 owner 檢查。stdout 的 `dropped` 是來源 frame ID 缺口（見 `controller.hpp` 的 `Snapshot`），與佇列取代定義不同，即使數值相同也不混用。
