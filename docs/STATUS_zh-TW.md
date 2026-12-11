@@ -1,5 +1,11 @@
 # 現況與待辦
 
+## 2026-12-12 晚到 ACK 的離線對照
+
+假傳輸先讓 A 的 window 等待逾時，再讓 B 完成握手、清除輸入並寫出新 window。此時若只交付 A 的合成回覆 `02 03 07 00 00 00`，主機仍會匹配 `02 03` 並寫出 B 的 payload。[Session 測試](../msu2_macos_app/tests/test_session_trace.cpp)對照同樣內容的新回覆、跨兩次讀取的前綴、沒有回覆、不連續的前綴與清除前已到的舊回覆。單次輪詢暫無資料時，主機可在原期限內繼續等待。
+
+[Controller 測試](../msu2_macos_app/tests/test_controller_edges.cpp)的 `pair-after-discard` 案例沿用同一假裝置識別。首次重連後，只交付舊回覆時，主機把新全幅記為已送出。完全沒有回覆時，該 window 等待逾時且沒有寫出 payload。兩案都由測試端指定回覆來源。主機的成功計數無法證明回覆屬於新 window、裝置收到資料或 LCD 已恢復顯示。實機是否出現這個時序與發生頻率仍待驗。
+
 ## 2026-12-11 合併與證據保全補記
 
 PR15的head `de383189ddb3056652eae041b7a4d5740987f2ff` 已合併至main `8952053a874b4d9c86c175624df17271c9f4525f`；下方12/8『不代表PR已合併』及原件留存是當時快照。後續指定的[長跑五份raw](evidence/2026-12-09/RAW_LONGRUN_SET_zh-TW.md)與[舊文字集合](evidence/2026-12-10/legacy-artifacts/OLD_TEXT_CLEANUP_COMPLETION.md)已清理，原量測不能由摘要重算；[probe／expanded／tar來源保全補記](evidence/2026-12-11/README.md)記錄遠端來源重建PASS；[A／B已清648一般檔＋2symlink](evidence/2026-12-11/AB_CLEANUP_COMPLETION_zh-TW.md)，原摘要mode仍EXECUTING而journal已完成post-audit，原始紀錄保留不改。[C兩tar已於2026-12-12精確清理](evidence/2026-12-12/README.md)，共2檔／12,551,168邏輯bytes，獨立事後核驗通過，原tar位元及metadata不能由來源payload還原；PR16（head `f84cdc75da97b8b99055df4349eb77f847d2ffc2`）已合併至main `23a10e909337dcf9726098e372916d95b45de2bd`。歷史測試仍歸原SHA，不因合併變成main直接做過30分鐘長跑或實機驗收。

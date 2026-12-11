@@ -31,7 +31,15 @@ template<class F> void wait_until(F predicate, std::chrono::seconds timeout=5s) 
         std::this_thread::sleep_for(2ms);
     }
 }
+// A deliberately delayed reply belongs to the first transport. The second
+// transport never generates a reply of its own for its first window.
+struct RecoveryProbe {
+    bool deliver_old=false;
+    std::vector<std::uint8_t> held, payload;
+    unsigned delivered=0;
+};
 struct Shared {
+    std::unique_ptr<RecoveryProbe> probe;
     std::atomic<unsigned> opens{0}, leases{0}, windows{0}, reads{0}, erases{0}, commits{0};
     std::atomic<unsigned> write_calls{0}, payload_writes{0}, payload_bytes{0}, idle_banners{0}, protocol_before_idle_banner{0};
     std::atomic<unsigned> fail_windows{0};
@@ -92,6 +100,7 @@ struct Fake final:msu2::Transport {
     bool idle_banner_delivered=false;
     bool payload_expected=false;
     bool deferred_late_ack=false;
+    bool probing_window=false;
     unsigned instance;
     unsigned accepted_payload_chunks=0;
     explicit Fake(std::shared_ptr<Shared> s):shared(std::move(s)),instance(++shared->opens) {
@@ -103,6 +112,13 @@ struct Fake final:msu2::Transport {
     void require_owner() { check(owner==std::this_thread::get_id(),"transport must remain on its worker thread"); }
     std::size_t read(std::uint8_t* out,std::size_t capacity,msu2::Milliseconds timeout) override {
         require_owner();
+        if(probing_window&&shared->probe->deliver_old&&!shared->probe->delivered){
+            auto& probe=*shared->probe;
+            check(incoming.empty()&&probe.held.size()==6&&capacity>=6,"invalid deferred ACK input");
+            std::copy(probe.held.begin(),probe.held.end(),out);
+            ++probe.delivered;
+            return probe.held.size();
+        }
         if(incoming.empty()&&std::chrono::steady_clock::now()-last_tx>=4500ms){
             shared->idle_read_started=true;
             if(shared->allow_idle_banner&&!idle_banner_delivered){
@@ -132,11 +148,18 @@ struct Fake final:msu2::Transport {
             ++shared->protocol_before_idle_banner;
         last_tx=std::chrono::steady_clock::now();idle_banner_delivered=false;
         if(count==18&&bytes[0]==2&&bytes[1]==0&&bytes[6]==2&&bytes[7]==1&&bytes[12]==2&&bytes[13]==3){
+            probing_window=false;
             payload_expected=false;
             ++shared->windows;
             if(bytes[2]==0&&bytes[3]==0&&bytes[4]==0&&bytes[5]==0&&bytes[8]==0&&bytes[9]==160&&bytes[10]==0&&bytes[11]==80)++shared->full_windows;
             {std::lock_guard<std::mutex> lock(shared->mutex);shared->window_packets.emplace_back(instance,std::vector<std::uint8_t>(bytes,bytes+count));}
             shared->window_started=true;gate(shared->hold_window);
+            if(shared->probe&&shared->windows<=2){
+                check(instance==shared->windows,"probe requires one window on each connection");
+                if(instance==1)shared->probe->held.assign(bytes+12,bytes+18);
+                else probing_window=true;
+                return;
+            }
             if(shared->fail_every_window)return;
             if(shared->fail_window_number&&shared->windows==shared->fail_window_number)return;
             if(shared->fail_windows){--shared->fail_windows;return;}
@@ -160,6 +183,12 @@ struct Fake final:msu2::Transport {
                 return;
             }
             reply(bytes);return;
+        }
+        // Count writes even when the fake never acknowledged this window.
+        if(probing_window){
+            auto& data=shared->probe->payload;
+            data.insert(data.end(),bytes,bytes+count);
+            return;
         }
         if(payload_expected){
             if(shared->fail_recovery_payload_after_chunk&&instance>1&&accepted_payload_chunks>=1)throw std::runtime_error("simulated recovery payload write failure");
@@ -287,6 +316,53 @@ void test_pair_late_ack_recovery(const std::string& root){
         check(std::none_of(shared->payload_frames.begin(),shared->payload_frames.end(),[](const auto& frame){return frame.first==1||frame.first==3;}),"failed window ACKs must not transmit Pair payload bytes");
     }
     check(shared->full_windows>=2,"recovery must establish a full Pair reference after late ACK noise");
+}
+void test_pair_ack_after_discard(const std::string& root,bool deliver_old){
+    auto shared=std::make_shared<Shared>();
+    shared->probe=std::make_unique<RecoveryProbe>();
+    shared->probe->deliver_old=deliver_old;
+    auto s=settings();s.auto_reconnect=true;
+    s.prepared_image=std::make_shared<msu2::Image>(msu2::make_pattern("moving",0));
+    std::vector<std::uint8_t> rgb;
+    msu2::to_rgb565(*s.prepared_image,rgb);
+    msu2::EncodedFrame expected;
+    msu2::encode_frame(rgb,{},msu2::Encoding::pair,expected);
+    std::string log_dir;
+    {
+        msu2app::Controller app(root,dependencies(shared));
+        log_dir=app.snapshot().log_directory;
+        app.start_stream(s);
+        wait_until([&]{auto st=app.snapshot();return st.sent||st.ack_timeouts>=2||!st.busy;});
+        app.stop();wait_until([&]{return !app.snapshot().busy;});
+        const auto st=app.snapshot();
+        check(st.reconnects>=1&&shared->full_windows>=2,"expected a full-window retry");
+        check(st.ack_timeouts>=(deliver_old?1u:2u),"missing ACK timeout");
+    }
+    const auto& probe=*shared->probe;
+    check(probe.delivered==unsigned(deliver_old),"wrong number of old replies injected");
+    if(deliver_old)check(probe.payload==expected.payload,"old ACK alone should reproduce a full host write");
+    else check(probe.payload.empty(),"host sent payload without any ACK");
+    const auto csv=read_file(std::filesystem::path(log_dir)/"diagnostics.csv");
+    check(csv.find(",log,lost,")==std::string::npos&&csv.find(",log,end,")!=std::string::npos,"incomplete recovery trace");
+    const auto first=csv.find(",rx,window_ack,timeout,");
+    check(first!=std::string::npos,"missing first timeout");
+    const auto retry=csv.find(",rx,window_ack,",first+1);
+    check(retry!=std::string::npos,"missing retry");
+    const std::string prefix=deliver_old?",rx,window_ack,ok,":",rx,window_ack,timeout,";
+    check(csv.compare(retry,prefix.size(),prefix)==0,"wrong retry ACK result");
+    const auto start=retry+prefix.size();
+    const auto frame=csv.substr(start,csv.find(',',start)-start);
+    // Attribute only the second window. Later work before Stop is unrelated.
+    const auto patch=frame+",0,";
+    const auto tx=csv.rfind(",tx,window_write,ok,"+patch,retry);
+    check(tx!=std::string::npos&&tx>first&&csv.compare(start,patch.size(),patch)==0,"wrong recovery patch");
+    const std::string stage=deliver_old?",payload,write,ok,":",fail,window_ack,exception,";
+    const auto result=csv.find(stage+patch,retry);
+    const std::string done=deliver_old?",frame,done,sent,":",frame,done,failed,";
+    const auto end=csv.find(done+frame+",-1,",result);
+    check(result<end&&end<csv.find(",tx,window_write,",retry),"wrong outcome for retry frame");
+    std::cout<<"Recovery reply="<<(deliver_old?"old-only":"none")<<" frame="<<frame
+             <<" payload_bytes="<<probe.payload.size()<<" log="<<log_dir<<'\n';
 }
 void test_pair_identity_recovery(const std::string& root){
     // Stable identity permits a reconnect; a known change or missing identity
@@ -714,6 +790,15 @@ int main(int argc,char** argv){
         if(selected=="all"||selected=="reconnect")test_reconnect_reference(root);
         if(selected=="all"||selected=="bound")test_reconnect_bound(root);
         if(selected=="all"||selected=="pair-late-ack")test_pair_late_ack_recovery(root);
+        if(selected=="all"||selected=="pair-after-discard"){
+            const char* old=std::getenv("MSU2_DIAGNOSTICS");
+            const std::string saved=old?old:"";
+            const bool had=old!=nullptr;
+            check(setenv("MSU2_DIAGNOSTICS","1",1)==0,"enable recovery diagnostics");
+            test_pair_ack_after_discard(root,false);
+            test_pair_ack_after_discard(root,true);
+            if(had)setenv("MSU2_DIAGNOSTICS",saved.c_str(),1);else unsetenv("MSU2_DIAGNOSTICS");
+        }
         if(selected=="all"||selected=="pair-failed-no-payload")test_pair_failed_ack_has_no_payload(root);
         if(selected=="all"||selected=="pair-diff-timeout")test_pair_diff_timeout_recovery(root);
         if(selected=="all"||selected=="pair-overflow"){alarm(35);test_pair_recovery_during_diagnostic_overflow(root);alarm(0);}

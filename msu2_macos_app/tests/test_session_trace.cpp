@@ -22,6 +22,7 @@ struct Collector final:msu2::TraceSink {
     }
 };
 enum class Scenario { success, timeout, payload_failure, banner_timeout, echo_timeout };
+enum class Reply { none, hold, previous, current, noise };
 struct Fake final:msu2::Transport {
     Scenario scenario;
     std::deque<std::uint8_t> incoming{0x91,0x92,0,'M','S','N','0','7',0x93};
@@ -29,28 +30,66 @@ struct Fake final:msu2::Transport {
     unsigned discards=0;
     std::size_t read_limit=512;
     std::vector<std::size_t> read_sizes;
+    // Only used for a window with automatic replies disabled. Empty steps
+    // simulate a poll returning no data without consuming the whole deadline.
+    std::deque<Bytes> window_reads;
+    std::size_t discarded_bytes=0;
+    Reply reply=Reply::none;
+    bool split=false;
+    Bytes held;
+    std::vector<Bytes> delivered;
+    std::chrono::steady_clock::time_point window_at;
+    std::vector<std::int64_t> read_us;
+    unsigned generated=0;
+    void script_window(const std::uint8_t* window){
+        check(discards==1&&incoming.empty(),"window must follow input discard");
+        if(reply==Reply::none)return;
+        if(reply==Reply::noise){window_reads={{2},{0x7e},{3}};return;}
+        if(reply==Reply::hold||reply==Reply::current){
+            held.assign(window+12,window+18);
+            ++generated;
+        }
+        if(reply==Reply::hold)return;
+        check(held.size()==6,"missing synthetic response");
+        if(split)window_reads={{held.front()},{},Bytes(held.begin()+1,held.end())};
+        else window_reads={{},held};
+    }
     explicit Fake(Scenario s):scenario(s){if(s==Scenario::banner_timeout)incoming.clear();}
     std::size_t read(std::uint8_t* dst,std::size_t cap,msu2::Milliseconds timeout) override {
+        if(!window_reads.empty()){
+            check(writes.size()==2&&incoming.empty(),"script must run after window and before payload");
+            const auto& step=window_reads.front();
+            check(step.size()<=cap,"scripted read too large");
+            const auto n=step.size();
+            std::copy(step.begin(),step.end(),dst);
+            delivered.push_back(step);
+            read_us.push_back(msu2::trace_us(std::chrono::steady_clock::now()-window_at));
+            window_reads.pop_front();
+            return n;
+        }
         if(incoming.empty()){std::this_thread::sleep_for(timeout);return 0;}
         auto n=std::min({cap,incoming.size(),read_limit});read_sizes.push_back(n);for(std::size_t i=0;i<n;++i){dst[i]=incoming.front();incoming.pop_front();}return n;
     }
-    void discard_input() override {++discards;incoming.clear();}
+    void discard_input() override {++discards;discarded_bytes+=incoming.size();incoming.clear();}
     void write_all(const std::uint8_t* p,std::size_t n,msu2::Milliseconds) override {
         writes.emplace_back(p,p+n);
         if(n==6&&std::equal(p,p+n,msu2::handshake_command.begin())) {
             if(scenario!=Scenario::echo_timeout)incoming.insert(incoming.end(),{0x94,0,'M','S','N','C','N',0x95});
         } else if(n==18) {
+            if(scenario==Scenario::timeout)script_window(p);
+            window_at=std::chrono::steady_clock::now();
             if(scenario!=Scenario::timeout)incoming.insert(incoming.end(),{0x96,2,3,0x97});
         } else if(scenario==Scenario::payload_failure)throw std::runtime_error("synthetic write failure");
     }
 };
 struct Result { Fake fake; Collector trace; bool failed=false; int version=-1; bool connected=false; explicit Result(Scenario s):fake(s){} };
-void run(Result& r,bool enabled,bool chunks){
+void run(Result& r,bool enabled,bool chunks,const Bytes& before_discard={},int frame=42){
     msu2::SessionOptions o;o.handshake_timeout=msu2::Milliseconds(30);o.io_timeout=msu2::Milliseconds(20);o.write_chunk=6;
     o.trace=enabled?&r.trace:nullptr;o.trace_chunks=chunks;
     msu2::Session session(r.fake,o);
     try{r.version=session.handshake();}catch(const std::runtime_error&){r.failed=true;r.connected=session.connected();return;}
-    session.set_trace_context(42,3);
+    r.fake.incoming.insert(r.fake.incoming.end(),before_discard.begin(),before_discard.end());
+    session.set_trace_context(frame,3);
     msu2::EncodedFrame f;f.window={2,0,0,0,0,0,2,1,0,160,0,80,2,3,7,0,0,0};
     // Distinct artificial bytes, never real pixels. They must not be traced.
     f.payload={0xa1,0xb2,0xc3,0xd4,0xe5,0xf6,0x12,0x34,0x56,0x78,0x9a,0xbc};
@@ -102,6 +141,72 @@ void scenario(Scenario s,bool chunks){
         if(s==Scenario::payload_failure){const auto& e=find(traced.trace,"fail","payload_write","exception");check(e.frame==42&&e.patch==3&&e.v[0]==0&&e.v[1]>=0&&std::string(e.detail.data())=="synthetic write failure","payload failure stage/context");check(traced.failed&&!traced.connected,"write failure disconnects session");}
         else {const auto& e=find(traced.trace,"payload","write","ok");check(e.frame==42&&e.patch==3&&e.v[0]==12&&e.v[1]>=0&&e.v[2]==2&&e.rx_len==0,"payload aggregate fields");if(chunks){const auto& chunk=find(traced.trace,"tx","payload_chunk","ok");check(chunk.v[0]==6&&chunk.v[2]==0&&chunk.v[3]==0&&chunk.rx_len==0,"chunk metadata only");}check(!traced.failed&&traced.connected,"successful send remains connected");}
     }
+}
+// Characterize the current prefix matcher. Only the fixture knows which
+// window produced a reply. A successful write is not proof of device receipt.
+void late_ack_controls(){
+    auto trial=[](const char* name,Reply source,bool split,bool before_discard,bool match){
+        auto exercise=[&](Result& b,bool trace){
+            Result a(Scenario::timeout);
+            const bool from_a=source==Reply::previous;
+            if(from_a)a.fake.reply=Reply::hold;
+            run(a,trace,false,{},41);
+            check(a.failed&&!a.connected&&a.fake.writes.size()==2,"previous window must fail before payload");
+            check(a.fake.generated==unsigned(from_a)&&!a.trace.overflow,"wrong A reply count");
+            if(trace)check(find(a.trace,"rx","window_ack","timeout").frame==41,"previous window identity");
+            b.fake.reply=before_discard?Reply::none:source;
+            b.fake.split=split;
+            if(from_a&&!before_discard)b.fake.held=a.fake.held;
+            run(b,trace,true,before_discard?a.fake.held:Bytes{});
+            check(b.fake.generated==unsigned(source==Reply::current),"unexpected new ACK generated");
+            check(b.fake.discards==1&&b.fake.discarded_bytes==(before_discard?6u:0u),"wrong input discarded");
+            check(b.fake.window_reads.empty(),"payload or timeout before final scripted read");
+            check(b.fake.writes.size()>=2&&b.fake.writes[1]==a.fake.writes[1],"wrong B window");
+            if(!b.fake.read_us.empty())check(b.fake.read_us.back()<20000,"script delivery exceeded fixture budget");
+            std::cout<<name<<" trace="<<trace<<" window=B:1 generated="<<b.fake.generated<<" steps(bytes@us)=";
+            for(std::size_t i=0;i<b.fake.delivered.size();++i){
+                const char* from=b.fake.delivered[i].empty()?"poll":source==Reply::previous?"A":source==Reply::current?"B":"noise";
+                std::cout<<from<<':'<<b.fake.delivered[i].size()<<'@'<<b.fake.read_us[i]<<' ';
+            }
+            std::cout<<'\n';
+        };
+        Result plain(Scenario::timeout),b(Scenario::timeout);
+        exercise(plain,false);
+        exercise(b,true);
+        check(plain.trace.count==0&&plain.fake.writes==b.fake.writes&&plain.fake.delivered==b.fake.delivered&&
+              plain.failed==b.failed&&plain.connected==b.connected,"tracing changed B IO or outcome");
+        const std::int64_t total=match?6:(source==Reply::noise?3:0);
+        const std::int64_t nonempty=match?(split?2:1):total;
+        if(match){
+            const Bytes ack{2,3,7,0,0,0};
+            const std::vector<Bytes> expected=split?std::vector<Bytes>{{2},{},{3,7,0,0,0}}:std::vector<Bytes>{{},ack};
+            check(b.fake.delivered==expected,"wrong reply or empty read ordering");
+        }
+        common(b.trace);
+        const auto& tx=find(b.trace,"tx","window_write","ok");
+        const auto& rx=find(b.trace,"rx","window_ack",match?"ok":"timeout");
+        const auto& end=match?find(b.trace,"payload","write","ok"):find(b.trace,"fail","window_ack","exception");
+        check(&tx < &rx && &rx < &end && rx.frame==42&&rx.patch==3&&end.frame==42&&end.patch==3,"B trace order/context");
+        check(rx.v[1]==total&&rx.v[2]==nonempty&&rx.v[4]==(match?0:-1)&&rx.rx_len==(match?2:0),"B ACK accounting");
+        check(b.failed!=match&&b.connected==match,"B session state");
+        const auto& writes=b.fake.writes;
+        check(writes.size()==(match?4u:2u),"unexpected B window or payload count");
+        if(match){
+            check(writes[2]==Bytes{0xa1,0xb2,0xc3,0xd4,0xe5,0xf6}&&
+                  writes[3]==Bytes{0x12,0x34,0x56,0x78,0x9a,0xbc},"wrong B payload");
+        }
+        std::cout<<"B reply="<<name<<" generated="<<b.fake.generated<<" discarded="<<b.fake.discarded_bytes
+                 <<" RX="<<rx.v[1]<<" reads="<<rx.v[2]<<" result="<<rx.result
+                 <<" payload_chunks="<<writes.size()-2<<'\n';
+    };
+    // source, split across reads, queued before discard, expected match
+    trial("old-only",Reply::previous,false,false,true);
+    trial("none",Reply::none,false,false,false);
+    trial("current-only",Reply::current,false,false,true);
+    trial("old-split",Reply::previous,true,false,true);
+    trial("current-split",Reply::current,true,false,true);
+    trial("noncontiguous",Reply::noise,false,false,false);
+    trial("old-before-discard",Reply::previous,false,true,false);
 }
 void split_responses(){
     Result plain(Scenario::success),traced(Scenario::success);
@@ -169,4 +274,4 @@ void single_read_classification(){
     }
 }
 }
-int main(){try{scenario(Scenario::banner_timeout,false);scenario(Scenario::echo_timeout,false);scenario(Scenario::success,false);scenario(Scenario::success,true);scenario(Scenario::timeout,true);scenario(Scenario::payload_failure,true);split_responses();classification_limits();single_read_classification();std::cout<<"Session trace offline tests passed\n";return 0;}catch(const std::exception& e){std::cerr<<"Session trace test failed: "<<e.what()<<'\n';return 1;}}
+int main(){try{scenario(Scenario::banner_timeout,false);scenario(Scenario::echo_timeout,false);scenario(Scenario::success,false);scenario(Scenario::success,true);scenario(Scenario::timeout,true);scenario(Scenario::payload_failure,true);late_ack_controls();split_responses();classification_limits();single_read_classification();std::cout<<"Session trace offline tests passed\n";return 0;}catch(const std::exception& e){std::cerr<<"Session trace test failed: "<<e.what()<<'\n';return 1;}}
