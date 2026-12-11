@@ -1,10 +1,16 @@
 # 證據索引與公開界線
 
+2026-12-11 [來源封存處置補記](evidence/2026-12-11/README.md)：固定1007的GitHub實取與兩組各289來源payload／內部symlink重建PASS；原tar位元、headers／順序、mtime／xattr／resource fork／AppleDouble不承諾還原。C批來源保全前提已滿足，兩tar尚未清理，仍須具體授權及執行前逐檔檢查。另見[A／B已完成紀錄](evidence/2026-12-11/AB_CLEANUP_COMPLETION_zh-TW.md)：648一般檔／45,455,988 bytes＋2symlink，原摘要EXECUTING欄位保留不改，以journal終態及獨立核驗判定。
+
+2026-12-10 舊文字 raw 紀錄：[逐輪集合與來源界線](evidence/2026-12-10/README.md)。公開私有精確清單的集合 hash、去識別結果及未知來源限制；原固定9,605檔文字已清，獨立QA1核驗PASS，圖片、source、probe binary 與 MCU 不納入。另見[完成紀錄與下一批artifact／實際來源保存](evidence/2026-12-10/legacy-artifacts/README.md)，artifact清單是歷史候選快照，A／B已清、C仍保留。
+
+2026-12-09 建置清理紀錄：[精確清單、完成結果與證據界線](evidence/2026-12-09/README.md)。列出兩批例行 build 的歷史精確清單、第一批執行結果與第二批恢復後核對，並區分 root 缺原執行紀錄的界線。[raw／source 群組方案](evidence/2026-12-09/RAW_SOURCE_GROUP_PLAN_zh-TW.md) 僅公開安全群組 metadata；目前預設摘要、來源與群組 hash 落地後處理舊原件，原始 manifest／CSV／log 不公開。[30 分鐘 fake 長跑 raw-only 集合](evidence/2026-12-09/RAW_LONGRUN_SET_zh-TW.md) 記錄首批私有精確清單 digest 及已完成的 5 檔清理；原清單保留歷史快照，已刪 raw 無法重算。
+
 ## 2026-12-08 新增公開摘要
 
 [12/8 離線 Flash 與診斷資源驗證摘要](evidence/2026-12-08/README.md) 收錄 `22cc551` 的 30 分鐘 diagnostics level 1 結果、`1a59f3a` 的 fake Flash 一般／sanitizer 驗證，以及 `8af7bef` 的直接短測與同 head CI。這是去識別化文字摘要，沒有發布原始 CSV、日誌、執行檔或本機路徑；不能在乾淨 clone 中由此重算完整量測。各 SHA、同 blob 對應、追記退出碼與缺少原始 stdout／stderr 的限制均保留於摘要。
 
-本機原件包括長跑的 samples／summary／診斷及事件日誌、事後補記與雜湊清單、實際使用的凍結 probe，以及 Flash 正常／sanitizer 和整合候選的完整驗證記錄；均繼續留存，不因新增摘要而刪除或改寫。歷史原始證據與公開精選副本仍按下方原有規範處理。
+12/8當時原件包括長跑的 samples／summary／診斷及事件日誌、事後補記與雜湊清單、凍結 probe，以及 Flash 正常／sanitizer 和整合候選的驗證記錄；新增摘要當時未刪除原件。**2026-12-11狀態補記：** 後續已按公開精確集合清理長跑五份raw及9,605份舊文字，詳頁首12/9、12/10完成紀錄；不能將本段歷史留存敘述當作原件目前均仍存在。probe及expanded已完成另一批A／B精確清理，兩tar仍為C候選，原量測不能由摘要或hash重算。未選原件仍依其適用保留規範處理。
 
 更新補記：2026-12-01。本頁說明[現況](STATUS_zh-TW.md)中各項結論的證據放在哪裡、哪些已公開（去識別化精選副本）、哪些只留在原工作機器，以及接手者如何取得或重做。下方 11/18 清單保留歷史原貌；新增 Pair24 三輪原始資料仍只在本機 `results/macos/pair_01_20261201/`，Git 目前只保存[PM 經驗交接](history/2026-12-01_PM_PROJECT_HANDOFF_zh-TW.md)、[DEV 技術報告](history/2026-12-01_DEV_TECHNICAL_HANDOFF_zh-TW.md)與[外部研究](MSU2_MINI_EXTERNAL_EVIDENCE_20261201_zh-TW.md)的摘要、來源及判讀界線，無原始 CSV、RX、可執行檔或 MCU 映像。乾淨 clone 不能從摘要重算三輪結果；需向原機器取得相應目錄和雜湊清單。
 
@@ -27,6 +33,8 @@
 每包的 `MANIFEST.csv` 逐檔記錄原件與輸出的 SHA256、位元組數及替換規則；`SCAN.txt` 為殘留敏感資訊掃描。未替換的檔案輸出 SHA 等於原件；替換過的檔案（如 `diagnostics.csv` 的 `rx_hex` 遮蔽）需取得原件才能逐位元組核對。各包 README 為公開說明，不列在 MANIFEST 中。這些副本提交後不再改寫；更正以新增附記或新日期目錄處理。
 
 ## 未公開的完整原件
+
+以下保留歷史原件政策；2026-12-09 明確選定的離線 raw-only 集合改依頁首連結的精確方案處理，其餘原件不由該集合推定可清理。
 
 `results/` 已列入 `.gitignore`。完整原件不公開的原因：其中含本機路徑、帳號與其他應用程式的視窗中繼資料，也含未經整理的失敗輪次；這些檔案保留做為追溯依據，**不刪除、不改寫**，也不因被忽略而視為可清理。
 

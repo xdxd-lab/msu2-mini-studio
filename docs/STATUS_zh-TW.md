@@ -1,5 +1,9 @@
 # 現況與待辦
 
+## 2026-12-11 合併與證據保全補記
+
+PR15的head `de383189ddb3056652eae041b7a4d5740987f2ff` 已合併至main `8952053a874b4d9c86c175624df17271c9f4525f`；下方12/8『不代表PR已合併』及原件留存是當時快照。後續指定的[長跑五份raw](evidence/2026-12-09/RAW_LONGRUN_SET_zh-TW.md)與[舊文字集合](evidence/2026-12-10/legacy-artifacts/OLD_TEXT_CLEANUP_COMPLETION.md)已清理，原量測不能由摘要重算；[probe／expanded／tar來源保全補記](evidence/2026-12-11/README.md)記錄遠端來源重建PASS；[A／B已清648一般檔＋2symlink](evidence/2026-12-11/AB_CLEANUP_COMPLETION_zh-TW.md)，原摘要mode仍EXECUTING而journal已完成post-audit，原始紀錄保留不改。C兩tar尚保留，等待具體授權及清前檢查；PR16仍為未合併文件候選。歷史測試仍歸原SHA，不因合併變成main直接做過30分鐘長跑或實機驗收。
+
 ## 2026-12-08 離線驗證補記
 
 - **Flash 與資源探針。** [PR #15](https://github.com/xdxd-lab/msu2-mini-studio/pull/15) 的 `8af7bef` 在本機完成一般離線套件、文件檢查與 level 1 的 3 秒假傳輸 probe；同 head 的 GitHub CI 另通過一般與 ASan／UBSan 套件。此處是該 SHA 的驗證快照，不代表 PR 已合併或後續 head 已驗。
