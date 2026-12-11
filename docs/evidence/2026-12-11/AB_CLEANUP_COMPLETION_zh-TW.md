@@ -1,5 +1,7 @@
 # A／B 精確清理完成紀錄
 
+2026-12-12後續狀態：[C兩tar已另批清理](../2026-12-12/README.md)。下方A／B完成時兩tar保留、尚待授權的敘述為12/11歷史快照；本頁A／B計數不變。
+
 2026-12-11補記。A批probe與B批展開來源副本已依各自固定私有清單分批處置。本頁公開去識別結果與證據hash；原始逐檔清單、含本機路徑的record／journal及私有QA紀錄不公開。既有[probe逐檔hash／UUID](../2026-12-10/legacy-artifacts/PROBE_FILES.csv)、[展開來源群組](../2026-12-10/legacy-artifacts/EXPANDED_SOURCE_GROUPS.csv)與候選CSV保留清理前歷史快照，不能當成目前存量。
 
 ## 執行與完成判定
