@@ -1,6 +1,6 @@
 # 2026-12-11 來源封存處置補記（C批尚未清理）
 
-本頁補記[12/10 歷史來源保存方案](../2026-12-10/legacy-artifacts/README.md)的後續驗證結果。
+本頁補記[12/10 歷史來源保存方案](../2026-12-10/legacy-artifacts/README.md)的後續驗證結果。2026-12-11後續狀態：[A／B精確清理已完成](AB_CLEANUP_COMPLETION_zh-TW.md)，兩份原始摘要的 `mode=EXECUTING` 保持不改，完成判定與欄位限制另記；C批兩tar仍保留。下方「本次文件沒有清理」描述原來源補記的工作範圍，不表示A／B目前仍在。
 
 先前保留最後兩份 tar 至遠端來源可實取並重建的條件，已於固定提交 `1007fa24a569b4aa15d988ccd202d602575efe47` 滿足。GitHub 下載的17個 manifest 成員逐檔 size／hash 通過，mode 依遠端 manifest／Git 記錄核驗；DRAFT_FILES.csv SHA256 為 `16a901aad4d2280e0af7ac2555ffa22fde4e5e72bdd382adb824e9199bb21585`。以實取 base `62a65f9552ffc724185cd8a3330dc6f742512834` 加實取 overlay，按 stored→repository mapping 及 payload mode 恢復，兩組各289個來源 path／bytes／hash／mode與內部 symlink target 均通過。source-01.patch 單獨套用產生0644的 script，須依payload恢復0755；歷史 `.md.txt` 儲存檔須按 mapping 還原原 `.md` 路徑。這次核驗只驗來源恢復，沒有重跑原120秒／1800秒測試。
 
@@ -19,3 +19,9 @@ source-02 原 tar：6,275,584 bytes，SHA256 `5df6e9794c6b16d5848d297659dab371ff
 B批兩個展開來源集合各包含24個 `manual_test_kit/images` 來源樹測試素材，共48個一般檔、1,162,722邏輯bytes；這48檔已包括在B批616一般檔／11,022,208 bytes及三批650一般檔合計內，不能再加算。48/48逐檔與對應tar及固定GitHub base＋overlay重建樹的size／SHA／mode相同，是可恢復來源樹中的重複副本；不是其他raw／QA影像或可能實機畫面。
 
 本次候選只涵蓋私有B精確manifest所列的這48檔，不表示所有images都可刪。其他影像、可能實機畫面、未知素材與未選集合仍排除。B前提可採保留且核驗對應tar，或已實取並核驗遠端來源重建；展開的.git等非payload metadata不在來源恢復承諾。B與C仍須分批預檢及記錄，本頁沒有執行清理。
+
+## 本次完成紀錄補記的來源重核
+
+A／B完成頁定稿前，另從固定1007重新取得DRAFT_FILES.csv及17個成員，17／17的size／hash通過，並從固定commit的Git tree核對17／17 mode通過。這是成員可取回性的本輪核驗；base archive及每組289-source-payload重建仍引用先前已完成的獨立QA1結果，本輪沒有重新下載base或重跑來源重建。兩tar本機當前size／hash仍與上列基準相符，C維持待授權與刪前即時預檢。
+
+本次A／B完成頁入口更新後，legacy目錄當前17成員的DRAFT_FILES.csv SHA256為 `0f0d67f17167ed7b4303d3ece4754ef990a63bb253feb86ece58e01567371a16`；它排除自身，只更新當前README成員的size／hash，不取代上列固定1007遠端驗證的歷史digest。A／B私有原始紀錄未改寫。
