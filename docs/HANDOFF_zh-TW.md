@@ -2,7 +2,26 @@
 
 適用於同機換帳號或新電腦 clone。遠端來源為 [xdxd-lab/msu2-mini-studio](https://github.com/xdxd-lab/msu2-mini-studio)，預設分支 `main`。以實際 commit、工作樹及當次指示為準，不從舊聊天或候選檔名推斷目前狀態。
 
-2026-12-01 補記：本輪 PM／DEV 的詳細經驗、Pair24 新證據及 MCU 韌體讀出／比對方向，從[現況頁最新補記](STATUS_zh-TW.md)進入；[PM 歷史交接](history/2026-12-01_PM_PROJECT_HANDOFF_zh-TW.md)與[DEV 技術原回報](history/2026-12-01_DEV_TECHNICAL_HANDOFF_zh-TW.md)保留決策與逐輪細節。下列通用接手步驟仍適用。
+## 2026-12-12 開發交接
+
+交接基準為 `main` 的 `5e69da3`。以下記錄當時狀態，接手時先核對最新主線與 [主線 CI](https://github.com/xdxd-lab/msu2-mini-studio/actions/runs/48890346090)。
+
+- [PR #19](https://github.com/xdxd-lab/msu2-mini-studio/pull/19) 由 `e8aa1389` 合併至 `806a027`。已從 GitHub 取回 [r3 patch 與研究工具](evidence/2026-12-12/remaining-sources/README_zh-TW.md)，依清單還原權限後核符 286 個一般檔及 1 個符號連結。重建不含原 Git 資料與時間戳。
+- [PR #20](https://github.com/xdxd-lab/msu2-mini-studio/pull/20) 由 `6c9f3735` 合併至 `5e69da3`。新增[晚到 ACK 離線對照](STATUS_zh-TW.md)，並修正 10/31 兩輪接收量為 50 幀後 210 B、56 幀後 12 B。產品 ACK 判定、逾時及顯示排程均未改動。
+- 兩個 head 的 push 與 PR 檢查均通過。#20 的 [push 首輪](https://github.com/xdxd-lab/msu2-mini-studio/actions/runs/48881356416/attempts/1) 未取得執行器，[第二輪](https://github.com/xdxd-lab/msu2-mini-studio/actions/runs/48881356416/attempts/2) 才成功。合併前另以 `806a027` 核對合併樹與文件，實際合併樹相符。[中間主線 CI](https://github.com/xdxd-lab/msu2-mini-studio/actions/runs/48889660385) 已取消，不計為通過。
+
+### USB 待驗
+
+單次輪詢暫無資料可在原期限內繼續等待。分開記錄應用層 ACK 逾時、串流是否中斷與後續恢復。假傳輸在重連清除輸入並送出新 window 後，若只交付上一筆合成回覆，主機仍匹配前綴並寫出 32,952 B payload。無回覆對照則逾時，寫出 0 B。只有測試端知道回覆來源，無法據此判定實機發生率或歷史故障原因。
+
+實機尚未驗收。另獲指派後，應分別確認同裝置重新握手、新全幅送出、後續持續更新與 LCD 實際顯示。僅有主機成功計數不足以證明恢復。
+
+### 本機與驗證交接
+
+- [先前清理](evidence/2026-12-12/LOCAL_CHECKOUT_CLEANUP_zh-TW.md)涵蓋三個工作樹及四個本機分支。仍有 r3 來源與 patch、研究工具、四個實驗分支、#19／#20 工作樹與外部 QA 副本。#20 有忽略的測試輸出，外部 QA 混有備份、影像與研究資料。清理前逐項確認占用、唯一性、可還原範圍與授權。
+- 登入失效與子代理網路權限中斷的回覆不列入測試結論。重新登入後已重新委派未完成項並核對回報。晚到 ACK 本機第二輪誤跑主線，已排除。採用第三輪候選測試，核對執行前後檔案雜湊與退出碼，並經獨立覆核。
+
+12/1 的 Pair24 與 MCU 研究背景見 [PM 歷史交接](history/2026-12-01_PM_PROJECT_HANDOFF_zh-TW.md)與 [DEV 技術原回報](history/2026-12-01_DEV_TECHNICAL_HANDOFF_zh-TW.md)。
 
 ## 接手順序
 
