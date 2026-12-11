@@ -1,5 +1,11 @@
 # 現況與待辦
 
+## 2026-12-08 離線驗證補記
+
+- **Flash 與資源探針。** [PR #15](https://github.com/xdxd-lab/msu2-mini-studio/pull/15) 的 `8af7bef` 在本機完成一般離線套件、文件檢查與 level 1 的 3 秒假傳輸 probe；同 head 的 GitHub CI 另通過一般與 ASan／UBSan 套件。此處是該 SHA 的驗證快照，不代表 PR 已合併或後續 head 已驗。
+- **30 分鐘診斷長跑。** 原來源 `22cc551`、diagnostics level 1 的假傳輸長跑送出 54,001 幀，1,800 筆 active 樣本完整，診斷 written 702,023、overflow／write-failure loss 均為 0；RSS 後 25 分鐘每秒樣本維持 10,567,680 bytes，解構後 FD／thread 回到 4／1。未觀察到中斷或恢復，不證明無洩漏或實機恢復能力；原始 stdout／stderr 未分別保存，exit 0 與前後狀態／雜湊是工具結果追記。
+- **Flash 界線。** `1a59f3a` 的本機一般及 sanitizer 離線套件通過完整 fake memory 鄰域、112 頁測試專用備份重播，以及取消邊界。這不是產品還原功能、真實擦除粒度或斷電持久性驗收。原長跑及本機 sanitizer 分別保留原 SHA 歸屬，與整合候選同 blob 的關係見[12/8 去識別摘要](evidence/2026-12-08/README.md)；原始 results 與凍結執行檔留本機，乾淨 clone 不能由摘要重算原量測。
+
 ## 2026-12-05 進度與待驗
 
 - **已合併。** [PR #11](https://github.com/xdxd-lab/msu2-mini-studio/pull/11)（`62a65f9`）整合 Pair window ACK 逾時恢復、診斷 writer overflow、Flash 讀回取消及 MCU 研究頁。[PR #12](https://github.com/xdxd-lab/msu2-mini-studio/pull/12)（`66d2a24`）補同一串流觸發診斷 overflow 與 Pair 逾時恢復的整合案例，以及 ACK 證據界線。[PR #13](https://github.com/xdxd-lab/msu2-mini-studio/pull/13) 將 MCU 備份、實板及韌體候選研究合併至 `main` 的 `6a542d195ddf8b55f2e4cb5f2df58ce86ac73b65`，PR head `911c936` 的兩項離線 CI 均通過。

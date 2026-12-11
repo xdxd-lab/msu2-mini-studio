@@ -1,5 +1,11 @@
 # 證據索引與公開界線
 
+## 2026-12-08 新增公開摘要
+
+[12/8 離線 Flash 與診斷資源驗證摘要](evidence/2026-12-08/README.md) 收錄 `22cc551` 的 30 分鐘 diagnostics level 1 結果、`1a59f3a` 的 fake Flash 一般／sanitizer 驗證，以及 `8af7bef` 的直接短測與同 head CI。這是去識別化文字摘要，沒有發布原始 CSV、日誌、執行檔或本機路徑；不能在乾淨 clone 中由此重算完整量測。各 SHA、同 blob 對應、追記退出碼與缺少原始 stdout／stderr 的限制均保留於摘要。
+
+本機原件包括長跑的 samples／summary／診斷及事件日誌、事後補記與雜湊清單、實際使用的凍結 probe，以及 Flash 正常／sanitizer 和整合候選的完整驗證記錄；均繼續留存，不因新增摘要而刪除或改寫。歷史原始證據與公開精選副本仍按下方原有規範處理。
+
 更新補記：2026-12-01。本頁說明[現況](STATUS_zh-TW.md)中各項結論的證據放在哪裡、哪些已公開（去識別化精選副本）、哪些只留在原工作機器，以及接手者如何取得或重做。下方 11/18 清單保留歷史原貌；新增 Pair24 三輪原始資料仍只在本機 `results/macos/pair_01_20261201/`，Git 目前只保存[PM 經驗交接](history/2026-12-01_PM_PROJECT_HANDOFF_zh-TW.md)、[DEV 技術報告](history/2026-12-01_DEV_TECHNICAL_HANDOFF_zh-TW.md)與[外部研究](MSU2_MINI_EXTERNAL_EVIDENCE_20261201_zh-TW.md)的摘要、來源及判讀界線，無原始 CSV、RX、可執行檔或 MCU 映像。乾淨 clone 不能從摘要重算三輪結果；需向原機器取得相應目錄和雜湊清單。
 
 ## 公開與未公開
