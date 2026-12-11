@@ -1,5 +1,7 @@
 # 證據索引與公開界線
 
+2026-12-11 [來源封存處置補記](evidence/2026-12-11/README.md)：固定1007的GitHub實取與兩組各289來源payload／內部symlink重建PASS；原tar位元、headers／順序、mtime／xattr／resource fork／AppleDouble不承諾還原。C批來源保全前提已滿足，兩tar尚未清理，仍須本補記發布核對及執行前逐檔檢查。
+
 2026-12-10 舊文字 raw 紀錄：[逐輪集合與來源界線](evidence/2026-12-10/README.md)。公開私有精確清單的集合 hash、去識別結果及未知來源限制；原固定9,605檔文字已清，獨立QA1核驗PASS，圖片、source、probe binary 與 MCU 不納入。另見[完成紀錄與下一批artifact／實際來源保存](evidence/2026-12-10/legacy-artifacts/README.md)，下一批artifact尚未清理。
 
 2026-12-09 建置清理紀錄：[精確清單、完成結果與證據界線](evidence/2026-12-09/README.md)。列出兩批例行 build 的歷史精確清單、第一批執行結果與第二批恢復後核對，並區分 root 缺原執行紀錄的界線。[raw／source 群組方案](evidence/2026-12-09/RAW_SOURCE_GROUP_PLAN_zh-TW.md) 僅公開安全群組 metadata；目前預設摘要、來源與群組 hash 落地後處理舊原件，原始 manifest／CSV／log 不公開。[30 分鐘 fake 長跑 raw-only 集合](evidence/2026-12-09/RAW_LONGRUN_SET_zh-TW.md) 記錄首批私有精確清單 digest 及已完成的 5 檔清理；原清單保留歷史快照，已刪 raw 無法重算。

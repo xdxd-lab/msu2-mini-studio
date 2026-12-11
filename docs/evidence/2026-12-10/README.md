@@ -39,4 +39,4 @@
 
 若採目前摘要＋hash 後清理的預設，GitHub 不保存原始文字 payload。清理後已失去由所選 CSV／log 重算量測、重建事件時序、核閱完整 stdout／stderr 及重新判讀失敗的能力；hash 無法還原原件，摘要不能代替可重算資料。保留圖片或 binary 也不補回已刪文字證據。真實 USB／LCD、裝置恢復、真實磁碟故障及 Flash 斷電持久性均不由本輪文件驗證。
 
-另見[下一批 probe／冗餘來源副本紀錄及實際來源保存](legacy-artifacts/README.md)：artifact仍為後續候選，兩份tar在遠端實取重建核驗前保留，不能與本批已完成文字清理混同。
+另見[下一批 probe／冗餘來源副本紀錄及實際來源保存](legacy-artifacts/README.md)：artifact仍為後續候選。2026-12-11已完成固定1007遠端實取及兩組各289來源payload／內部symlink重建核驗PASS；見[來源封存處置補記](../2026-12-11/README.md)的來源保全條件、原tar位元／metadata損失與清理前檢。兩份tar尚未清理，不能與本批已完成文字清理混同。
