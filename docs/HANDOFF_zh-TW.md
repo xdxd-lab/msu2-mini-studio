@@ -2,7 +2,18 @@
 
 適用於同機換帳號或新電腦 clone。遠端來源為 [xdxd-lab/msu2-mini-studio](https://github.com/xdxd-lab/msu2-mini-studio)，預設分支 `main`。以實際 commit、工作樹及當次指示為準，不從舊聊天或候選檔名推斷目前狀態。
 
+## 2026-12-12 收尾交接
+
+[PR #25](https://github.com/xdxd-lab/msu2-mini-studio/pull/25) 的 `e20bc680` 已合併至主線 `3192f32`。[分支推送檢查](https://github.com/xdxd-lab/msu2-mini-studio/actions/runs/48922063166)、[PR 檢查](https://github.com/xdxd-lab/msu2-mini-studio/actions/runs/48922098368)及[合併後主線檢查](https://github.com/xdxd-lab/msu2-mini-studio/actions/runs/48922925852)均成功。
+
+- **本機清理**　[前一批清理](evidence/2026-12-12/REMAINING_CLEANUP_zh-TW.md)之後，已移除 #19、#21、#23、#24 四個乾淨工作樹及一份獨立驗證用臨時 clone。四個分支與工作樹的父目錄均保留。#23、#24 的改動已由主線收錄，原提交並非主線祖先。
+- **保留資料**　清理後仍有主工作樹、#20 和 #22 含 Git 忽略測試輸出的工作樹、#25 文件工作樹，以及外部 QA 的 `635c697` 分離式工作樹與對應分支。外部 QA 的六份內容代表和一份獨有研究紀錄仍保留。接手前重新核對工作樹及忽略檔案，勿整批刪除結果目錄。
+- **離線驗證**　[PR #22](https://github.com/xdxd-lab/msu2-mini-studio/pull/22) 在假傳輸測試中同步溢位觀察、逾時與重連握手的時序，保留排空和恢復檢查。延遲對照可重現觀察時序問題，仍無法確定 [#21 首輪失敗](https://github.com/xdxd-lab/msu2-mini-studio/actions/runs/48890844818/attempts/1)的根因。產品 ACK、逾時及顯示排程未改。USB 晚到 ACK 與串流恢復仍待實機驗收，詳見下方「USB 待驗」。
+- **代理狀態**　登入或網路權限中斷時，先核對執行紀錄再接續未完成部分。工作樹盤點的子代理停在 `pending_init`，沒有可採用的結果。主代理完成逐項後核，本次交接另啟的子代理已能回覆，但不能據此認定先前任務已恢復或通過。
+
 ## 2026-12-12 開發交接
+
+下文保留先前版本及當時的清理狀態。#19 工作樹後來已移除。
 
 交接基準為 `main` 的 `5e69da3`。以下記錄當時狀態，接手時先核對最新主線與 [主線 CI](https://github.com/xdxd-lab/msu2-mini-studio/actions/runs/48890346090)。
 
