@@ -1,0 +1,16 @@
+diff --git a/msu2_macos_app/tests/controller_resource_probe.cpp b/msu2_macos_app/tests/controller_resource_probe.cpp
+index 2096c5a6ad728ce840ce0bb10783c2b462086e17..2852d1237d0671662c0a6d1b33171fe3a33a5359 100644
+--- a/msu2_macos_app/tests/controller_resource_probe.cpp
++++ b/msu2_macos_app/tests/controller_resource_probe.cpp
+@@ -171,10 +171 @@ int main(int argc,char** argv){
+-        app.disconnect();
+-        // disconnect() queues a request without marking busy; a Stop-completed
+-        // idle snapshot is not proof that the worker has processed that request.
+-        // close() releases the resources before publishing connected=false.
+-        const auto disconnect_deadline=Clock::now()+10s;
+-        while(app.snapshot().connected||app.snapshot().busy){
+-            if(Clock::now()>=disconnect_deadline)throw std::runtime_error("fake disconnect did not complete within 10 seconds");
+-            std::this_thread::sleep_for(5ms);
+-        }
+-        last=app.snapshot();
++        app.disconnect();wait_idle(app);last=app.snapshot();

@@ -1,0 +1,57 @@
+diff --git a/docs/RESOURCE_PROBE_zh-TW.md b/docs/RESOURCE_PROBE_zh-TW.md
+index 6e4d4ac600e66d459016f5c169c3fe0c9d4cf3fe..6e10cb7c55c6f09cfbfa3b5dbe8970701329c9d3 100644
+--- a/docs/RESOURCE_PROBE_zh-TW.md
++++ b/docs/RESOURCE_PROBE_zh-TW.md
+@@ -13 +12,0 @@ DURATION_SECONDS=1800 \
+-DIAGNOSTICS_LEVEL=1 \
+@@ -29,4 +27,0 @@ RSS 峰值僅代表每秒觀測到的最大值，不是瞬時最大值；CPU 百
+-
+-`DIAGNOSTICS_LEVEL` 為 0（預設關閉）、1（摘要）或2（含每次 payload 寫入）。明確覆寫繼承的 `MSU2_DIAGNOSTICS`，摘要記錄實際選項。啟用時要求正常解構後存在 `log,begin` 與 `log,end`，後者的 v0/v1/v2 供分析 written、buffer overflow loss、write-failure loss；不能以檔案存在推定零遺失或成功排空。一般30分鐘診斷長跑使用1，不刻意注入 overflow；未觸發的故障路徑保持未驗。
+-
+-等待超時要分開解讀：fake read 暫無資料不是應用層 ACK 逾時。此即時 ACK 工作量用無 ACK/握手/傳輸失敗與持續送幀作 harness 不變條件；不代表真實 USB2.0 裝置每次等待逾時都是故障。串流中斷、恢復與 ACK 錯誤須依記錄各自報告。此 probe 未注入 USB 背壓或恢復事件。
+diff --git a/msu2_macos_app/scripts/resource_probe.sh b/msu2_macos_app/scripts/resource_probe.sh
+index 980a16ffd1ae751d07db0fcb7c6150f59f599630..4f0b5714479902541fe0f49d686fdc3bfc689fce 100644
+--- a/msu2_macos_app/scripts/resource_probe.sh
++++ b/msu2_macos_app/scripts/resource_probe.sh
+@@ -30 +30 @@ FRAMEWORKS=(-framework Cocoa -framework ScreenCaptureKit -framework CoreMedia -f
+-"$BUILD_DIR/tests/controller_resource_probe" "$OUTPUT_DIR" "${DURATION_SECONDS:-120}" "${DIAGNOSTICS_LEVEL:-0}"
++"$BUILD_DIR/tests/controller_resource_probe" "$OUTPUT_DIR" "${DURATION_SECONDS:-120}"
+diff --git a/msu2_macos_app/tests/controller_resource_probe.cpp b/msu2_macos_app/tests/controller_resource_probe.cpp
+index a2b395e62c26dda19557fec8a4eff15a990b5712..2096c5a6ad728ce840ce0bb10783c2b462086e17 100644
+--- a/msu2_macos_app/tests/controller_resource_probe.cpp
++++ b/msu2_macos_app/tests/controller_resource_probe.cpp
+@@ -105 +105 @@ int main(int argc,char** argv){
+-        if(argc<2||argc>4)throw std::runtime_error("usage: controller_resource_probe OUTPUT_DIR [DURATION_SECONDS:1..86400] [DIAGNOSTICS_LEVEL:0..2]");
++        if(argc<2||argc>3)throw std::runtime_error("usage: controller_resource_probe OUTPUT_DIR [DURATION_SECONDS:1..86400]");
+@@ -107 +107 @@ int main(int argc,char** argv){
+-        if(argc>=3){
++        if(argc==3){
+@@ -115,11 +115 @@ int main(int argc,char** argv){
+-        unsigned diagnostics_level=0;
+-        if(argc==4){
+-            const std::string value=argv[3];
+-            const auto parsed=std::from_chars(value.data(),value.data()+value.size(),diagnostics_level);
+-            if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||diagnostics_level>2)
+-                throw std::runtime_error("diagnostics level must be an integer from 0 to 2");
+-        }
+-        if(diagnostics_level) {
+-            if(setenv("MSU2_DIAGNOSTICS",std::to_string(diagnostics_level).c_str(),1)!=0)
+-                throw std::runtime_error("cannot set diagnostics environment");
+-        } else unsetenv("MSU2_DIAGNOSTICS");
++        unsetenv("MSU2_DIAGNOSTICS");
+@@ -198,11 +187,0 @@ int main(int argc,char** argv){
+-        const auto diagnostic_path=std::filesystem::path(last.log_directory)/"diagnostics.csv";
+-        bool diagnostic_begin=false,diagnostic_end=false;
+-        if(diagnostics_level){
+-            std::ifstream diagnostic(diagnostic_path);
+-            std::string row;
+-            while(std::getline(diagnostic,row)){
+-                if(row.find(",log,begin,")!=std::string::npos)diagnostic_begin=true;
+-                if(row.find(",log,end,")!=std::string::npos)diagnostic_end=true;
+-            }
+-            if(!diagnostic_begin||!diagnostic_end)throw std::runtime_error("requested diagnostics missing begin or drained end record");
+-        }
+@@ -211,2 +190 @@ int main(int argc,char** argv){
+-               <<"source=make_pattern(moving); transport=FakeTransport; sanitizer=off\n"
+-               <<"diagnostics_level="<<diagnostics_level<<"\ndiagnostics_log_bytes="<<file_size(diagnostic_path)<<"\ndiagnostics_begin="<<diagnostic_begin<<"\ndiagnostics_end="<<diagnostic_end<<'\n'
++               <<"source=make_pattern(moving); transport=FakeTransport; diagnostics=off; sanitizer=off\n"
