@@ -44,6 +44,7 @@ struct Shared {
     std::atomic<unsigned> write_calls{0}, payload_writes{0}, payload_bytes{0}, idle_banners{0}, protocol_before_idle_banner{0};
     std::atomic<unsigned> fail_windows{0};
     std::atomic<unsigned> fail_window_number{0};
+    std::atomic<bool> hold_failed_window{false}, failed_window_ready{false}, hold_reopen{false};
     std::atomic<bool> fail_recovery_payload_after_chunk{false};
     std::atomic<unsigned> destroyed_transports{0}, overlapping_leases{0};
     std::atomic<bool> fail_every_window{false}, fail_backup{false}, hold_read{false}, read_started{false};
@@ -106,6 +107,7 @@ struct Fake final:msu2::Transport {
     explicit Fake(std::shared_ptr<Shared> s):shared(std::move(s)),instance(++shared->opens) {
         if(instance>1&&shared->destroyed_transports.load()!=instance-1)throw std::runtime_error("old fake transport was not destroyed before recovery open");
         if(shared->leases.load()!=1)++shared->overlapping_leases;
+        if(instance>1&&shared->hold_reopen)gate(shared->hold_reopen);
         if(instance>1&&(shared->late_ack_mode.load()&1u))incoming.insert(incoming.begin(),{2,3});
     }
     ~Fake() override {++shared->destroyed_transports;}
@@ -161,7 +163,13 @@ struct Fake final:msu2::Transport {
                 return;
             }
             if(shared->fail_every_window)return;
-            if(shared->fail_window_number&&shared->windows==shared->fail_window_number)return;
+            if(shared->fail_window_number&&shared->windows==shared->fail_window_number){
+                if(shared->hold_failed_window){
+                    shared->failed_window_ready=true;
+                    gate(shared->hold_failed_window);
+                }
+                return;
+            }
             if(shared->fail_windows){--shared->fail_windows;return;}
             payload_expected=true;
             {std::lock_guard<std::mutex> lock(shared->mutex);shared->payload_frames.emplace_back(instance,std::vector<std::uint8_t>{});}
@@ -437,27 +445,63 @@ void test_pair_recovery_during_diagnostic_overflow(const std::string& root){
     DiagnosticGate gate;auto shared=std::make_shared<Shared>();
     // A full Pair frame emits enough level-2 payload events to fill the
     // diagnostic queue before the injected later window timeout.
-    shared->fail_window_number=45;
+    constexpr unsigned failed_window=45;
+    shared->fail_window_number=failed_window;
+    shared->hold_failed_window=true;
+    shared->hold_reopen=true;
     auto deps=dependencies(shared);
     deps.diagnostic_output=[&]{return std::make_unique<std::ostream>(&gate);};
     std::string log_dir;std::uint64_t final_sent=0,final_bytes=0;
     {
         msu2app::Controller app(root,std::move(deps));
-        struct ReleaseOnExit {DiagnosticGate& gate;~ReleaseOnExit(){gate.release();}} release_on_exit{gate};
+        struct ReleaseOnExit {
+            DiagnosticGate& gate;
+            Shared& shared;
+            ~ReleaseOnExit(){
+                shared.hold_failed_window=false;
+                shared.hold_reopen=false;
+                gate.release();
+            }
+        } release_on_exit{gate,*shared};
         log_dir=app.snapshot().log_directory;
         check(gate.flushes>=1,"diagnostic writer did not flush startup rows");
         gate.arm();check(gate.wait_blocked(),"diagnostic writer did not reach flush gate");
         auto s=settings();s.auto_reconnect=true;s.differential=false;s.timeout_ms=20;s.chunk=60;
         app.start_stream(s);
-        wait_until([&]{const auto state=app.snapshot();return gate.active==1&&state.sent>=30
-            &&std::any_of(state.logs.begin(),state.logs.end(),[](const auto& line){return line.find(diagnostic_overflow_warning)!=std::string::npos;});},10s);
-        const auto state_at_overflow=app.snapshot();
-        check(state_at_overflow.busy&&state_at_overflow.streaming&&state_at_overflow.connected
-              &&state_at_overflow.ack_timeouts==0&&shared->opens==1,
-              "diagnostics overflow interrupted the stream before Pair timeout");
+        // Stop the fake before withholding the ACK, then again before the
+        // recovery handshake. Neither observation depends on polling a transient state.
+        auto observe=[&](const char* phase){
+            const auto state=app.snapshot();
+            std::cerr<<"pair-overflow "<<phase<<" sent="<<state.sent<<" busy="<<state.busy
+                     <<" streaming="<<state.streaming<<" connected="<<state.connected
+                     <<" ack_timeouts="<<state.ack_timeouts<<" reconnects="<<state.reconnects
+                     <<" transport_errors="<<state.transport_errors<<" opens="<<shared->opens.load()
+                     <<" windows="<<shared->windows.load()<<" writer_active="<<gate.active.load()
+                     <<" flushes="<<gate.flushes.load()<<'\n';
+            return state;
+        };
+        try{
+            wait_until([&]{return shared->failed_window_ready.load()||shared->opens>1;},10s);
+        }catch(...){observe("window wait failed");throw;}
+        const auto before=observe("before timeout");
+        check(shared->failed_window_ready&&shared->windows==failed_window&&shared->opens==1
+              &&before.busy&&before.streaming&&before.connected&&before.sent==failed_window-1
+              &&before.ack_timeouts==0&&before.reconnects==0&&before.transport_errors==0,
+              "Pair stream interrupted before injected timeout");
+        check(gate.active==1&&std::any_of(before.logs.begin(),before.logs.end(),[](const auto& line){
+                  return line.find(diagnostic_overflow_warning)!=std::string::npos;
+              }),"missing diagnostic overflow before injected timeout");
         const auto flushes_before_recovery=gate.flushes.load();
-        wait_until([&]{const auto state=app.snapshot();return state.ack_timeouts==1&&state.reconnects==0;},5s);
-        const auto sent_before_recovery=app.snapshot().sent;
+        shared->hold_failed_window=false;
+        try{
+            wait_until([&]{return shared->opens>=2;},5s);
+        }catch(...){observe("reopen wait failed");throw;}
+        const auto timed_out=observe("before recovery handshake");
+        check(timed_out.ack_timeouts==1&&timed_out.reconnects==0&&timed_out.sent==before.sent
+              &&shared->opens==2&&shared->windows==failed_window,
+              "expected one failed Pair window before recovery handshake");
+        const auto sent_before_recovery=timed_out.sent;
+        shared->hold_reopen=false;
         wait_until([&]{const auto state=app.snapshot();return state.reconnects==1&&state.sent>sent_before_recovery;},10s);
         auto recovered_state=app.snapshot();
         check(recovered_state.connected&&recovered_state.streaming&&recovered_state.ack_timeouts==1
