@@ -1,5 +1,7 @@
 # FOLLOWUP-r3 與 MCU helper 歷史內容保存
 
+> 下文保留當時的盤點與保存狀態。後續處置見[清理完成紀錄](../REMAINING_CLEANUP_zh-TW.md)。
+
 本頁保存 FOLLOWUP-r3 patch 與 MCU 研究 helper 的歷史實際內容，不是這些原件的清理完成紀錄。既有 A/B/C 清理與 PR15–18 已完成；r3 source／patch、helper、外部 QA 資料本輪均保留。
 
 從 `62a65f9552ffc724185cd8a3330dc6f742512834` 取出乾淨的來源樹，在樹根用 `git apply` 套用 [原始 patch](followup-r3.patch.txt)。統一差異格式以一個空白標示空的上下文行。此目錄的 `.gitattributes` 僅為這份 patch 保留原始換行和行尾空白。依 [來源清單](R3_PAYLOAD.csv) 還原一般檔案權限，再核對 286 個一般檔的路徑、大小、SHA-256、權限與 1 個符號連結的目標。GitHub 的來源封存檔可能帶有不同權限。
