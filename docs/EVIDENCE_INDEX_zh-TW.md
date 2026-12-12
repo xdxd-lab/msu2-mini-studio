@@ -2,7 +2,7 @@
 
 2026-12-12 [七版歷史測試來源樹重建](evidence/2026-12-12/legacy-trees/README_zh-TW.md)記錄四個分支端點與三個中間版本的重建方式及證據限制。
 
-2026-12-12 [已交付本機 checkout／refs 整理完成](evidence/2026-12-12/LOCAL_CHECKOUT_CLEANUP_zh-TW.md)；[FOLLOWUP-r3 patch 與 helper 實際內容保存](evidence/2026-12-12/remaining-sources/README_zh-TW.md)。r3／helper 與外部 QA 原件仍保留，非本批清理對象。
+2026-12-12 [已交付本機 checkout／refs 整理完成](evidence/2026-12-12/LOCAL_CHECKOUT_CLEANUP_zh-TW.md)；[FOLLOWUP-r3 patch 與 helper 實際內容保存](evidence/2026-12-12/remaining-sources/README_zh-TW.md)。另見[r3、外部 QA 50 份副本與三個舊分支清理完成紀錄](evidence/2026-12-12/REMAINING_CLEANUP_zh-TW.md)。
 
 2026-12-11 [來源封存處置補記](evidence/2026-12-11/README.md)：固定1007的GitHub實取與兩組各289來源payload／內部symlink重建PASS；原tar位元、headers／順序、mtime／xattr／resource fork／AppleDouble不承諾還原。[2026-12-12 C兩tar已精確清理](evidence/2026-12-12/README.md)，2檔／12,551,168邏輯bytes，獨立post-audit通過；原封存位元及metadata不可還原。另見[A／B已完成紀錄](evidence/2026-12-11/AB_CLEANUP_COMPLETION_zh-TW.md)：648一般檔／45,455,988 bytes＋2symlink，原摘要EXECUTING欄位保留不改，以journal終態及獨立核驗判定。
 
