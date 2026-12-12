@@ -1,0 +1,15 @@
+diff --git a/msu2_macos_app/tests/controller_resource_probe.cpp b/msu2_macos_app/tests/controller_resource_probe.cpp
+index c9fcd2d2601b54017c266c0daacb99a5b4234007..a2b395e62c26dda19557fec8a4eff15a990b5712 100644
+--- a/msu2_macos_app/tests/controller_resource_probe.cpp
++++ b/msu2_macos_app/tests/controller_resource_probe.cpp
+@@ -94 +94 @@ Metrics metrics(){
+-std::uint64_t probe_file_bytes(const std::filesystem::path& path){
++std::uint64_t file_size(const std::filesystem::path& path){
+@@ -196,2 +196,2 @@ int main(int argc,char** argv){
+-        events_size=probe_file_bytes(last.log_directory+"/events.log");
+-        stream_size=probe_file_bytes(last.log_directory+"/stream_1.csv");
++        events_size=file_size(last.log_directory+"/events.log");
++        stream_size=file_size(last.log_directory+"/stream_1.csv");
+@@ -212 +212 @@ int main(int argc,char** argv){
+-               <<"diagnostics_level="<<diagnostics_level<<"\ndiagnostics_log_bytes="<<probe_file_bytes(diagnostic_path)<<"\ndiagnostics_begin="<<diagnostic_begin<<"\ndiagnostics_end="<<diagnostic_end<<'\n'
++               <<"diagnostics_level="<<diagnostics_level<<"\ndiagnostics_log_bytes="<<file_size(diagnostic_path)<<"\ndiagnostics_begin="<<diagnostic_begin<<"\ndiagnostics_end="<<diagnostic_end<<'\n'
