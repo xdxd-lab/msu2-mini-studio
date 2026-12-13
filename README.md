@@ -25,11 +25,12 @@ open -n -a "$PWD/results/local-build/MSU2 Mini Studio.app"
 
 ```sh
 python3 scripts/check_docs.py
+python3 -B -m unittest discover -s scripts/offline -v
 BUILD_DIR="$PWD/results/local-tests" bash msu2_macos_app/scripts/test.sh
 SANITIZERS=1 BUILD_DIR="$PWD/results/local-sanitized" bash msu2_macos_app/scripts/test.sh
 ```
 
-文件檢查另需 Python 3。離線套件使用假傳輸及影像來源，不開啟裝置或擷取桌面；CI 的硬體 driver 步驟也只編譯連結。實機需另行安排單一序列埠擁有者與共用鎖。
+[合成 ChipID 與 Intel HEX 離線檢查](scripts/offline/README.md)使用 Python 3.9+，不識別實機或燒錄韌體。文件檢查另需 Python 3。離線套件使用假傳輸及影像來源，不開啟裝置或擷取桌面；CI 的硬體 driver 步驟也只編譯連結。實機需另行安排單一序列埠擁有者與共用鎖。
 
 ## 導覽
 
