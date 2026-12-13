@@ -34,6 +34,7 @@ struct FakeFlash final : msu2::Transport {
     std::size_t fragment = 2;
     std::size_t read_calls = 0;
     unsigned commits = 0;
+    unsigned erase_unit_pages = 1;
 
     void discard_input() override { incoming.clear(); }
     std::size_t read(std::uint8_t* out, std::size_t size, msu2::Milliseconds) override {
@@ -54,7 +55,12 @@ struct FakeFlash final : msu2::Transport {
             } else if (c[0] == 3 && c[1] == 2) {
                 const auto page = (unsigned(c[2]) << 8) | c[3];
                 const auto count = (unsigned(c[4]) << 8) | c[5];
-                std::fill(memory.begin() + page * 256, memory.begin() + (page + count) * 256, 0xFF);
+                const auto unit = erase_unit_pages;
+                check(unit && msu2app::flash_total_pages % unit == 0, "invalid fake erase unit");
+                check(count && page + count <= msu2app::flash_total_pages, "invalid fake erase range");
+                const auto first = page / unit * unit;
+                const auto end = (page + count + unit - 1) / unit * unit;
+                std::fill(memory.begin() + first * 256, memory.begin() + end * 256, 0xFF);
                 if (!suppress_erase) {
                     auto response = msu2::Command{3, 2, c[2], c[3], c[4], c[5]};
                     if (wrong_erase_reply) response[1] = 99;
@@ -123,6 +129,38 @@ void test_encoding_and_validation() {
     check(fake.writes.empty(), "invalid edited plan must not touch transport");
     throws([&] { read_flash_bytes(fake, flash_total_bytes - 1, 2); }, "capacity");
     check(fake.writes.empty(), "invalid read must not touch transport");
+}
+
+// Model firmware rounding the host request outwards without restoring adjacent
+// bytes. A successful image readback alone cannot distinguish these models.
+void test_erase_granularity() {
+    using namespace msu2app;
+    struct Case {
+        unsigned unit_pages, start, erased_begin, erased_end; // exclusive end
+    };
+    // Independent expected envelopes, in 256-byte host pages.
+    const Case cases[] = {
+        {1, 3826, 3826, 3926}, {2, 3826, 3826, 3926}, {2, 3827, 3826, 3928},
+        {16, 3826, 3824, 3936}, {16, 3926, 3920, 4032},
+        {128, 3826, 3712, 3968}, {256, 3826, 3584, 4096},
+        {256, 0, 0, 256}, {256, 3996, 3840, 4096},
+    };
+    for (const auto& item : cases) {
+        FakeFlash fake;
+        fake.erase_unit_pages = item.unit_pages;
+        const auto plan = plan_at(item.start);
+        auto expected = fake.memory;
+        std::fill(expected.begin() + item.erased_begin * 256,
+                  expected.begin() + item.erased_end * 256, 0xFF);
+        std::copy(plan.rgb565.begin(), plan.rgb565.end(), expected.begin() + item.start * 256);
+        const auto result = execute_flash(fake, plan, success_options());
+        check(result.erase_completed && !result.cancelled && result.pages_written == flash_image_pages &&
+              result.bytes_verified == flash_image_bytes, "expected successful target readback");
+        check(fake.memory == expected, "unexpected erase damage or target bytes");
+        std::cout << "Fake erase unit=" << item.unit_pages * 256 << " start=" << item.start
+                  << " extra pages before=" << item.start - item.erased_begin
+                  << " after=" << item.erased_end - item.start - flash_image_pages << '\n';
+    }
 }
 
 void test_roundtrip_and_display() {
@@ -347,6 +385,7 @@ int main() {
     try {
         test_encoding_and_validation();
         test_roundtrip_and_display();
+        test_erase_granularity();
         test_failure_and_cancellation();
         test_cancel_during_readback();
         test_backup_replay_and_full_neighbor_preservation();
