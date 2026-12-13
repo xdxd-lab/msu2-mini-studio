@@ -1,5 +1,19 @@
 # 現況與待辦
 
+## 2026-12-13 板型與 ChipID 證據
+
+**尚未取得實板 ChipID。** 板號 `MSU2M-24Q3` 與主控頂標 `CH32X` 清楚，下一行較像 `033 F8P6`，判讀信心中等。與[墨砺開發指南的設計與板圖](https://gitee.com/mo-li-gong/msu2-series-usb-screen/raw/master/说明文档/使用及开发指南-MSU2系列可编程USB屏幕_20241102224357.pdf#page=15)交叉比對後，優先查證 CH32X033F8P6。不能據此把同板號所有批次都歸為同一料號。
+
+| 線索 | 可判定範圍 |
+| --- | --- |
+| [WCH SDK 的 ChipID 表](https://github.com/openwch/ch32x035/blob/af1c85f9dada11d71ceaa8866b8874399567e97e/EVT/EXAM/SRC/Peripheral/src/ch32x035_dbgmcu.c#L96-L114) | 依 `0x1FFFF704` 的 32 位元值分類，`0x035A06x1` 對應 CH32X033F8P，`0x035706x1` 對應 CH32X035F7P。僅 `x` 這一位可變。表中模式不能證實完整訂購尾碼、板版或執行中的韌體。 |
+| 被動 USB 觀察 | 三次取樣均見 `1A86:FE0C` 和產品字串 `CH32x035`。[WCH CDC 範例](https://github.com/openwch/ch32x035/blob/af1c85f9dada11d71ceaa8866b8874399567e97e/EVT/EXAM/USB/USBFS/DEVICE/SimulateCDC/User/usb_desc.c#L14-L29)也使用相同 VID/PID。描述字串不能排除 X033。 |
+| 八腳晶片頂標 | 使用者讀到的 `P25Q80SU` 指向外部素材 Flash，不能推定主控型號或擦除設定。 |
+
+**為何停在離線檢查。** [握手](../msu2_linux_v0_3/src/session.cpp)只從 MSN 回覆解析兩位版本，[素材讀取](../msu2_macos_app/src/flash.cpp)的三位元組位址限於外部 1 MiB，不能截短主控位址代入。[開啟序列埠](../msu2_linux_v0_3/src/transport.cpp)會設定 DTR/RTS，目前未找到可確認無副作用的 ChipID 查詢，因此本次未開埠。ISP 會中斷現行應用，所查的 [wlink 版本](https://github.com/ch32-rs/wlink/blob/97575ad4d1550b576774a5198a645124a3d07eda/src/operations.rs#L361-L388)讀取前也會暫停主控。遇拒讀即停，依[參考手冊 §20.5.4](https://ch32-riscv-ug.github.io/CH32X035/datasheet_en/CH32X035RM.PDF#page=249)，解除讀保護會擦除主區。
+
+[離線檢查器](../scripts/offline/README.md)能比對給定的 ChipID、檢查 HEX 格式及主區界線、模擬素材鄰頁損失。下方歷史 V1.2 樣本預設因零基址遭拒，明示假設後可解析 21,832 B。這不證明實板映射正確，也不能把第三方樣本當成本板備份。續作條件見[開發交接](HANDOFF_zh-TW.md)。
+
 ## 2026-12-12 晚到 ACK 的離線對照
 
 假傳輸先讓 A 的 window 等待逾時，再讓 B 完成握手、清除輸入並寫出新 window。此時若只交付 A 的合成回覆 `02 03 07 00 00 00`，主機仍會匹配 `02 03` 並寫出 B 的 payload。[Session 測試](../msu2_macos_app/tests/test_session_trace.cpp)對照同樣內容的新回覆、跨兩次讀取的前綴、沒有回覆、不連續的前綴與清除前已到的舊回覆。單次輪詢暫無資料時，主機可在原期限內繼續等待。

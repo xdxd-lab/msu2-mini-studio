@@ -2,6 +2,14 @@
 
 適用於同機換帳號或新電腦 clone。遠端來源為 [xdxd-lab/msu2-mini-studio](https://github.com/xdxd-lab/msu2-mini-studio)，預設分支 `main`。以實際 commit、工作樹及當次指示為準，不從舊聊天或候選檔名推斷目前狀態。
 
+## 2026-12-13 接手順序
+
+[PR #27](https://github.com/xdxd-lab/msu2-mini-studio/pull/27) 的 `4d6a9cfa` 已合併至 `47c2c97`。該候選在本機通過 Python 8 項測試及一般、ASan + UBSan 兩套 C++ 測試。重驗請依[離線工具說明](../scripts/offline/README.md)另跑 Python 測試，並為每輪 C++ 測試指定不同的建置目錄。以下三項實機工作均待另行授權。
+
+1. **辨識主控。** 先看[板型與 ChipID 證據](STATUS_zh-TW.md)。向供應商索取本板的原始 32 位元讀值與取得方式，或對應現行韌體的無副作用查詢規格。若讀值與板圖或頂標衝突，保留兩方證據，暫停選用映像。另需確認讀保護、出廠校準與選項資料的保存方式，以及可在同版備板驗證的復原方案。
+2. **保全素材。** 先查明外部 Flash 的實際擦除單位和韌體是否回填鄰頁。假傳輸即使完整讀回圖片，鄰頁仍可能已被擦除。實測前須確定可覆寫範圍涵蓋整個受影響區，並有經核對的備份。驗收分開比對目標與鄰頁、取消後內容、還原結果及重新上電後的內容。
+3. **判定 USB 恢復。** 被動觀察到裝置仍掛載，只能證明取樣時可見。按下方「USB 待驗」分別記錄傳輸等待、ACK 期限、串流中斷與畫面恢復，對照[晚到回覆的正負案例](STATUS_zh-TW.md)。目前沒有實機證據可將歷史逾時歸因於晚到 ACK，勿據此放寬判定或改變排程。
+
 ## 2026-12-12 收尾交接
 
 [PR #25](https://github.com/xdxd-lab/msu2-mini-studio/pull/25) 的 `e20bc680` 已合併至主線 `3192f32`。[分支推送檢查](https://github.com/xdxd-lab/msu2-mini-studio/actions/runs/48922063166)、[PR 檢查](https://github.com/xdxd-lab/msu2-mini-studio/actions/runs/48922098368)及[合併後主線檢查](https://github.com/xdxd-lab/msu2-mini-studio/actions/runs/48922925852)均成功。
