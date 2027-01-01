@@ -115,7 +115,7 @@ CSV 的 `dropped_total` 是 frame id 缺號數，不是佇列取代次數。佇�
 - 這不代表零效能擾動：`record()` 仍要取鎖和複製事件，writer 也會占用 CPU 與磁碟，等級 2 的事件量更高，影響未量測。比較 FPS 時要對照診斷關閉的結果，至少用等級 1，不要用等級 2。
 - 啟動失敗時視同關閉診斷，App 照常執行。
 - `log,end` 只在 Controller 正常解構時寫入。**沒有 `log,end` 的檔案一律視為不完整**，所以要等 App 結束後才能取最終檔。
-- 診斷不記錄傳送的桌面像素、Pair 顏色或 payload。異常輸入只在選用的診斷中保留最多六碼，詳見[串流診斷](DIAGNOSTICS_zh-TW.md)。
+- 診斷不記錄傳送的桌面像素、Pair 顏色或 payload。異常輸入最多保留六碼，診斷關閉時也會寫入 `events.log` 的錯誤行，詳見[串流診斷](DIAGNOSTICS_zh-TW.md)。
 
 可用 `open --env` 對新實例明確指定診斷環境。以下路徑對應 README 的隔離建置；執行前先結束先前的實驗，避免兩份 App 同時操作裝置：
 

@@ -543,7 +543,7 @@ void test_pair_identity_recovery(const std::string& root){
     {
         // Cancelling during the handshake of device B must not bind the guard to B.
         auto shared=std::make_shared<Shared>();shared->fail_first_handshake=true;shared->hold_handshake=true;
-        shared->identity_script={"wrong","wrong","B","B","B"};
+        shared->identity_script={"wrong","wrong","B","B"};
         auto s=settings();msu2app::Controller app(root,dependencies(shared));app.connect(s);wait_idle(app);
         app.connect(s);wait_until([&]{return shared->recovery_handshake_seen.load();});
         app.stop();shared->hold_handshake=false;wait_idle(app);check_latched(app,*shared,2);

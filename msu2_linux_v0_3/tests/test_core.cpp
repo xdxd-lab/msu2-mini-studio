@@ -309,6 +309,12 @@ void session_tests() {
         rejects([&]{s.send(f);},"noise before the window ACK is rejected");
         check(!s.connected() && t.output.size()==6+18,"noise before the window ACK sends no payload");
     }
+    {
+        FakeTransport t; t.greeting(); t.window_reply={2,3,7}; msu2::Session s(t,fast_options()); s.handshake(); s.set_trace_context(5,1);
+        std::string message; try { s.send(f); } catch (const msu2::ReplyTimeout& e) { message=e.what(); }
+        check(message.find("[stage=window_ack frame=5 patch=1 rx=020307 rx_len=3]")!=std::string::npos,"an incomplete reply keeps its bytes in the error: "+message);
+        check(t.output.size()==6+18,"an incomplete reply sends no payload");
+    }
     for (int failure=0;failure<4;++failure) {
         FakeTransport t; t.greeting(); msu2::Session s(t,fast_options()); s.handshake();
         if (failure==0) t.ack=false;

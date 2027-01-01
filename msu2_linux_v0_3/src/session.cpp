@@ -184,7 +184,7 @@ int Session::wait_control(Reply expected,Clock::time_point deadline,const char* 
         if(late) {
             if(n) trace_guard(stage,"late",buf.data(),n);
             report(n?"late":"timeout",false);
-            throw ReplyTimeout("response timeout: control reply deadline"+(n?rx_evidence(stage,buf.data(),n):std::string{}));
+            throw ReplyTimeout("response timeout: control reply deadline"+(n?rx_evidence(stage,buf.data(),n):used?rx_evidence(stage,packet.data(),used):std::string{}));
         }
         if(polled && !n) {report("ok",true);return version;}
         for(std::size_t i=0;i<n;++i) {
@@ -213,7 +213,7 @@ int Session::wait_control(Reply expected,Clock::time_point deadline,const char* 
         }
     }
     report("timeout",false);
-    throw ReplyTimeout("response timeout: incomplete control reply");
+    throw ReplyTimeout("response timeout: incomplete control reply"+(used?rx_evidence(stage,packet.data(),used):std::string{}));
 }
 
 int Session::handshake() {
