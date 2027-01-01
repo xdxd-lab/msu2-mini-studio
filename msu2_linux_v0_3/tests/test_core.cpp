@@ -3,6 +3,7 @@
 #include "msu2/latest.hpp"
 #include "msu2/protocol.hpp"
 #include "msu2/session.hpp"
+#include "msu2/transport.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -21,6 +22,24 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifndef _WIN32
+#include <cstdlib>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/uio.h>
+#include <termios.h>
+#include <unistd.h>
+// Replaces write() in this test program only. A pseudo terminal takes a small
+// write whole or not at all, so short counts must be forced to test the loop in
+// SerialTransport::write_all.
+namespace { std::atomic<unsigned> short_writes_from{0}, short_writes_done{0}; }
+extern "C" ssize_t write(int fd,const void* data,size_t size) {
+    if (short_writes_from && size>1 && ::isatty(fd)) { // 1, 8, 15 ... bytes, never the whole request
+        size=1+(short_writes_from++*7)%(size-1); ++short_writes_done;
+    }
+    iovec part{const_cast<void*>(data),size}; return ::writev(fd,&part,1);
+}
+#endif
 
 namespace {
 using Bytes = std::vector<std::uint8_t>;
@@ -371,6 +390,152 @@ void session_tests() {
     }
 }
 
+// Independent of the planner: tries every run of consecutive writes, in bytes.
+std::size_t brute_run(std::vector<std::size_t> writes,bool window) {
+    if (window) writes.push_back(18);
+    std::size_t best=SIZE_MAX;
+    for (std::size_t i=0;i<writes.size();++i) {
+        std::size_t sum=0;
+        for (std::size_t j=i;j<writes.size() && j-i+1<best;++j) { sum+=writes[j]; if (sum%64==0) { best=j-i+1; break; } }
+    }
+    return best;
+}
+std::vector<std::size_t> plain_writes(std::size_t bytes,std::size_t chunk=60) {
+    std::vector<std::size_t> out(bytes/chunk,chunk); if (bytes%chunk) out.push_back(bytes%chunk); return out;
+}
+std::vector<std::size_t> planned(std::size_t bytes) {
+    const auto plan=msu2::plan_payload_writes(bytes); return {plan.begin(),plan.end()};
+}
+void split_plan_tests() {
+    // Every multiple of 6 up to a raw full frame. Pair frames can have nearly all of them.
+    std::size_t worst=SIZE_MAX,long_worst=SIZE_MAX;
+    for (std::size_t bytes=6;bytes<=39000;bytes+=6) {
+        const auto writes=planned(bytes),plain=plain_writes(bytes); const auto text=" for "+std::to_string(bytes)+" B";
+        std::size_t sum=0; bool legal=true;
+        for (const auto n:writes) { sum+=n; legal&=n>=6 && n<=60 && n%6==0; }
+        check(sum==bytes && legal,"planned writes cover the payload with 6..60 B commands"+text);
+        const auto run=brute_run(writes,true);
+        check(run>=brute_run(plain,true) && run>=16,"planned writes need at least as many merged writes as 60 B"+text);
+        check(writes.size()<=plain.size()+plain.size()/8+15 || bytes==3510,"bounded number of extra writes"+text);
+        worst=std::min(worst,run); if (bytes>7512) long_worst=std::min(long_worst,run);
+        // The first one or two writes alone and everything else merged, with or without the next window.
+        if (bytes>4096) continue;
+        const auto hits=[&](const std::vector<std::size_t>& w) {
+            unsigned mask=0; std::size_t rest=bytes;
+            for (std::size_t i=0;i<2 && i+1<w.size();++i) { rest-=w[i]; mask|=(unsigned(rest%64==0)|unsigned((rest+18)%64==0)<<1)<<(2*i); }
+            return mask;
+        };
+        check((hits(writes)&~hits(plain))==0,"a short payload gains no multiple of 64 after its first writes"+text);
+    }
+    check(worst==16 && long_worst==22,"documented shortest runs: 16 overall, 22 above 7512 B");
+    check(brute_run(planned(32952),true)==25 && brute_run(planned(39000),true)==25,"documented runs for frame A and raw full frames");
+    check(planned(32952).size()==611 && planned(174).size()==15 && planned(1200).size()==20,"documented write counts");
+    check(brute_run(plain_writes(32952),true)==4,"60 B writes reach 192 B with the last four writes of frame A");
+    for (std::size_t bytes:{std::size_t(0),std::size_t(5),std::size_t(64)})
+        rejects([&]{msu2::plan_payload_writes(bytes);},"invalid planned payload length rejected");
+}
+std::vector<msu2::EncodedFrame> split_frames() {
+    std::vector<msu2::EncodedFrame> frames; std::mt19937 random(7);
+    const auto add=[&](const Bytes& pixels,msu2::Rect r) { for (auto mode:{msu2::Encoding::raw,msu2::Encoding::pair}) { frames.emplace_back(); msu2::encode_frame(pixels,r,mode,frames.back()); } };
+    for (const char* name:{"moving","bars","solid","noise"}) { Bytes p; msu2::to_rgb565(msu2::make_pattern(name,0),p); add(p,{}); }
+    for (const auto& r:{msu2::Rect{0,0,1,1},msu2::Rect{3,5,16,8},msu2::Rect{40,20,32,16},msu2::Rect{0,60,160,20},msu2::Rect{120,0,40,80},msu2::Rect{7,9,61,33}}) {
+        Bytes p(std::size_t(r.width)*std::size_t(r.height)*2,0x21);
+        add(p,r); for (std::size_t i=0;i<p.size();i+=1+random()%40) p[i]=static_cast<std::uint8_t>(random()); add(p,r);
+    }
+    return frames;
+}
+void split_session_tests() {
+    const auto frames=split_frames(); auto fixed=fast_options(),spread=fast_options(); spread.write_split=msu2::WriteSplit::spread;
+    fixed.io_timeout=spread.io_timeout=msu2::Milliseconds{2000};
+    check(msu2::SessionOptions{}.write_split==msu2::WriteSplit::fixed,"fixed writes stay the core default");
+    Bytes reference;
+    for (int pass=0;pass<3;++pass) { // all frames back to back on one connection, as several rectangles are sent
+        FakeTransport a,b; a.greeting(); b.greeting(); auto o=spread; msu2::TraceSink* none=nullptr;
+        struct Ignore final:msu2::TraceSink { void record(const msu2::TraceEvent&) noexcept override {} } sink;
+        o.trace=pass==1?&sink:none; o.trace_chunks=pass==1; o.write_chunk=pass==2?3840:60;
+        msu2::Session x(a,fixed),y(b,o); x.handshake(); y.handshake();
+        for (const auto& f:frames) {
+            const auto before_x=a.write_lengths.size(),before_y=b.write_lengths.size();
+            const auto sx=x.send(f),sy=y.send(f);
+            auto expect=plain_writes(f.payload.size()); expect.insert(expect.begin(),18);
+            check(std::vector<std::size_t>(a.write_lengths.begin()+before_x,a.write_lengths.end())==expect,"fixed mode keeps its write lengths");
+            expect=planned(f.payload.size()); expect.insert(expect.begin(),18);
+            check(std::vector<std::size_t>(b.write_lengths.begin()+before_y,b.write_lengths.end())==expect,"spread mode writes the plan, traced or not");
+            check(sx.bytes==sy.bytes && sy.write_calls==expect.size(),"statistics count bytes and the real number of writes");
+        }
+        check(a.output==b.output && a.discard_count==b.discard_count,"both modes send the same bytes in the same order");
+        if (!pass) reference=b.output; else check(b.output==reference,"trace and write_chunk do not affect spread writes");
+    }
+    // Fail the first, a middle and the last payload write of a long and of two short payloads.
+    std::vector<msu2::EncodedFrame> picked{frames[1],frames[8]}; picked.emplace_back(); picked.back().window=frames[1].window;
+    for (int i=0;i<29;++i) picked.back().payload.insert(picked.back().payload.end(),{4,std::uint8_t(i),1,2,3,4}); // 174 B
+    for (const auto& f:picked) {
+        const auto plan=planned(f.payload.size());
+        for (std::size_t at:{std::size_t(0),plan.size()/2,plan.size()-1}) {
+            FakeTransport t; t.greeting(); msu2::Session s(t,spread); s.handshake();
+            t.fail_write_call=static_cast<int>(t.write_lengths.size()+1+at); const auto start=t.output.size();
+            rejects([&]{s.send(f);},"a failed planned write is reported");
+            std::size_t sent=0; for (std::size_t i=0;i<at;++i) sent+=plan[i];
+            check(t.output.size()==start+18+sent && std::equal(f.payload.begin(),f.payload.begin()+sent,t.output.begin()+start+18),"exactly the planned prefix was sent before the failure");
+            t.fail_write_call=-1; const auto size=t.output.size();
+            rejects([&]{s.send(f);},"no retry after a failed planned write");
+            check(!s.connected() && t.output.size()==size,"nothing follows a failed planned write");
+        }
+        FakeTransport t; t.greeting(); msu2::Session s(t,spread); s.handshake(); t.window_reply={8,1,0,0,0,0x1b};
+        rejects([&]{s.send(f);},"spread mode keeps the exact window rule");
+        check(!s.connected() && t.output.size()==6+18,"an abnormal reply sends none of the planned writes");
+    }
+    {
+        FakeTransport t; t.greeting(); auto o=spread; o.io_timeout=msu2::Milliseconds{20}; msu2::Session s(t,o); s.handshake(); t.payload_delay=msu2::Milliseconds{6};
+        rejects([&]{s.send(frames[0]);},"planned writes share one payload deadline");
+        check(!s.connected() && t.write_budgets.size()<8,"the shared deadline stops planned writes: "+budget_text(t.write_budgets));
+    }
+}
+#ifndef _WIN32
+// The real SerialTransport against a pseudo terminal whose reader is slow or
+// stops, with short write counts in two of the four cases. No serial device is opened.
+void split_pty_tests() {
+    struct Fd { int fd; ~Fd() { if (fd>=0) ::close(fd); } } master{::posix_openpt(O_RDWR|O_NOCTTY)};
+    check(master.fd>=0 && ::grantpt(master.fd)==0 && ::unlockpt(master.fd)==0,"pseudo terminal available");
+    const std::string name=::ptsname(master.fd); const auto frames=split_frames();
+    const auto read_some=[&](Bytes& to,std::size_t most,int wait) {
+        pollfd p{master.fd,POLLIN,0}; if (::poll(&p,1,wait)<=0 || !(p.revents&POLLIN)) return false;
+        Bytes b(most); const auto n=::read(master.fd,b.data(),b.size()); if (n<=0) return false; to.insert(to.end(),b.begin(),b.begin()+n); return true;
+    };
+    for (const int mode:{0,1,2,3}) {
+        const bool stalls=mode&1,partial=mode&2;
+        Bytes expect,got; std::atomic<bool> bad=false,finished=false; const std::size_t count=stalls?1:4;
+        auto o=fast_options(); o.write_split=msu2::WriteSplit::spread; o.handshake_timeout=msu2::Milliseconds{5000}; o.io_timeout=msu2::Milliseconds{stalls?300:5000};
+        msu2::SerialTransport serial(name); msu2::Session s(serial,o);
+        std::thread device([&] {
+            const auto reply=[&](Bytes b) { iovec part{b.data(),b.size()}; if (::writev(master.fd,&part,1)!=static_cast<ssize_t>(b.size())) bad=true; };
+            const auto upto=[&](std::size_t size,std::size_t step,int pause_ms) { while (got.size()<size) { if (!read_some(got,std::min(step,size-got.size()),4000)) { bad=true; return; } if (pause_ms) std::this_thread::sleep_for(msu2::Milliseconds(pause_ms)); } };
+            reply({0,'M','S','N','1','6'}); upto(6,6,0); reply({0,'M','S','N','C','N'}); std::size_t at=6;
+            for (std::size_t i=0;i<count && !bad;++i) {
+                upto(at+18,18,0); at+=18; reply({2,3,7,0,0,0});
+                std::this_thread::sleep_for(msu2::Milliseconds(30)); // let the kernel queue fill
+                if (stalls) { while (!finished) std::this_thread::sleep_for(msu2::Milliseconds(1)); while (read_some(got,4096,50)) {} return; }
+                const auto end=at+frames[i].payload.size(); upto(std::min(end,at+2000),7,0); upto(end,997,1); at=end;
+            }
+        });
+        std::string failure; std::size_t done=0; short_writes_done=0;
+        try { s.handshake(); short_writes_from=partial?1:0; for (;done<count;++done) s.send(frames[done]); } catch (const std::exception& e) { failure=e.what(); }
+        short_writes_from=0; finished=true; device.join();
+        check((short_writes_done>0)==partial,"short writes happen only when forced");
+        expect.assign(msu2::handshake_command.begin(),msu2::handshake_command.end());
+        for (std::size_t i=0;i<count;++i) { expect.insert(expect.end(),frames[i].window.begin(),frames[i].window.end()); expect.insert(expect.end(),frames[i].payload.begin(),frames[i].payload.end()); }
+        if (!stalls) check(failure.empty() && !bad && got==expect,"slow reader receives every planned byte once and in order: "+failure);
+        else {
+            check(!failure.empty() && !s.connected() && !bad,"a stalled reader fails the session");
+            check(got.size()>24 && got.size()<expect.size() && std::equal(got.begin(),got.end(),expect.begin()),"a partly accepted write leaves an exact prefix");
+            const auto size=got.size(); rejects([&]{s.send(frames[0]);},"no write after a partial one"); read_some(got,64,20);
+            check(got.size()==size,"nothing follows a partial write");
+            std::cout << "stalled PTY" << (partial?", short writes":"") << ": received " << size-24 << " payload bytes; " << failure << '\n';
+        }
+    }
+}
+#endif
+
 struct TempFiles {
     std::filesystem::path dir;
     TempFiles() {
@@ -463,6 +628,11 @@ int main() {
         protocol_tests(); std::cout << "PASS protocol golden/independent decode\n";
         image_tests(); std::cout << "PASS PPM/RGB565/crop/patterns\n";
         session_tests(); std::cout << "PASS fake transport handshake/ACK/failure/thread/chunk\n";
+        split_plan_tests(); split_session_tests();
+#ifndef _WIN32
+        split_pty_tests();
+#endif
+        std::cout << "PASS planned payload writes: lengths, bytes, failures, partial writes\n";
         latest_tests(); std::cout << "PASS latest-frame backpressure\n";
         std::cout << "PASS " << checks << " assertions\n"; return 0;
     } catch (const std::exception& e) { std::cerr << "FAIL after " << checks << " assertions: " << e.what() << '\n'; return 1; }

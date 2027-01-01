@@ -74,6 +74,7 @@ struct Shared {
     std::mutex mutex;
     std::vector<std::pair<unsigned,std::vector<std::uint8_t>>> window_packets;
     std::vector<std::pair<unsigned,std::vector<std::uint8_t>>> payload_frames;
+    std::vector<std::vector<std::size_t>> payload_lengths; // write lengths, one list per acknowledged window
     std::vector<msu2::Image> captures_started_after_recovery_echo;
     std::vector<std::uint8_t> memory=std::vector<std::uint8_t>(msu2app::flash_total_bytes,0xAA);
 };
@@ -188,7 +189,7 @@ struct Fake final:msu2::Transport {
             }
             if(shared->fail_windows){--shared->fail_windows;return;}
             payload_expected=true;
-            {std::lock_guard<std::mutex> lock(shared->mutex);shared->payload_frames.emplace_back(instance,std::vector<std::uint8_t>{});}
+            {std::lock_guard<std::mutex> lock(shared->mutex);shared->payload_frames.emplace_back(instance,std::vector<std::uint8_t>{});shared->payload_lengths.emplace_back();}
             const msu2::Command response{2,3,7,0,0,0};reply(response.data());return;
         }
         if(count==6&&std::equal(bytes,bytes+count,msu2::handshake_command.begin())){
@@ -224,6 +225,7 @@ struct Fake final:msu2::Transport {
                 incoming.insert(incoming.end(),{2,3,7,0,0,0});
             }
             std::lock_guard<std::mutex> lock(shared->mutex);
+            if(!shared->payload_lengths.empty())shared->payload_lengths.back().push_back(count);
             if(!shared->payload_frames.empty()&&shared->payload_frames.back().first==instance)shared->payload_frames.back().second.insert(shared->payload_frames.back().second.end(),bytes,bytes+count);
             return;
         }
@@ -391,8 +393,36 @@ void test_guard_partial_payload(const std::string& root){
     wait_until([&]{return !app.snapshot().busy;});
     const auto state=app.snapshot();
     check(state.guard_stopped&&state.transport_errors==1,"write failure after a partial payload must guard-stop as transport error");
-    check(shared->payload_bytes>=s.chunk&&state.sent==0&&shared->opens==1,"partial physical write cannot be counted as a completed frame or automatically retried");
+    check(shared->payload_bytes==54&&shared->payload_writes==1&&state.sent==0&&shared->opens==1,"partial physical write cannot be counted as a completed frame or automatically retried");
     check(!state.connected&&shared->leases==0,"partial payload failure must release transport and lease");
+}
+// Every display path of the App: full and partial, one and several rectangles,
+// still image and stream, both encodings, including a stop in the middle.
+void test_write_split(const std::string& root){
+    for(const bool pair:{true,false})for(const auto split:{msu2::WriteSplit::spread,msu2::WriteSplit::fixed}){
+        auto shared=std::make_shared<Shared>();auto s=settings();s.pair=pair;s.fps=30;
+        check(s.write_split==msu2::WriteSplit::spread,"the App must select planned writes by default");
+        s.write_split=split;script_three_changes(*shared);
+        msu2app::Controller app(root,dependencies(shared));
+        app.start_stream(s);wait_until([&]{return app.snapshot().sent>=2;});app.stop();wait_idle(app);
+        auto still=s;still.source="image";still.prepared_image=std::make_shared<const msu2::Image>(msu2::make_pattern("bars"));
+        shared->scripted_source=false;app.send_image(still);wait_idle(app);
+        auto moving=s;moving.source="moving";moving.priority="center3";
+        app.start_stream(moving);wait_until([&]{return app.snapshot().sent>=6;});app.stop();wait_idle(app);
+        check(!app.snapshot().guard_stopped&&shared->opens==1,"write split test must stay on one healthy connection");
+        std::lock_guard<std::mutex> lock(shared->mutex);
+        check(shared->payload_lengths.size()==shared->windows&&shared->payload_lengths.size()>=10,"every window must have a payload");
+        std::size_t partial=0;
+        for(std::size_t i=0;i<shared->payload_lengths.size();++i){
+            const auto& writes=shared->payload_lengths[i];std::size_t total=0;for(const auto n:writes)total+=n;
+            std::vector<std::size_t> expected;
+            if(split==msu2::WriteSplit::spread){const auto plan=msu2::plan_payload_writes(total);expected.assign(plan.begin(),plan.end());}
+            else{expected.assign(total/60,60);if(total%60)expected.push_back(total%60);}
+            check(writes==expected,"each window must use the selected write split for its complete payload");
+            partial+=!full_window(shared->window_packets[i].second);
+        }
+        check(partial>=3,"fixture must include partial windows");
+    }
 }
 void test_guard_residual_before_window(const std::string& root){
     auto shared=std::make_shared<Shared>();shared->queue_residual_after_payload_window=2;
@@ -721,7 +751,8 @@ void test_pair_partial_payload_recovery_bound(const std::string& root){
     check(shared->destroyed_transports==4&&shared->leases==0&&shared->overlapping_leases==0,"partial-write recovery must close every transport and release every lease");
     check(state.sent==0&&state.bytes==0&&state.ack_timeouts==1&&state.transport_errors==3,"failed recovery payloads must never be committed as sent bytes");
     auto image=msu2::make_pattern("moving",0);std::vector<std::uint8_t> rgb;msu2::to_rgb565(image,rgb);msu2::EncodedFrame expected;msu2::encode_frame(rgb,{},msu2::Encoding::pair,expected);
-    check(expected.payload.size()>s.chunk,"fixture must require multiple Pair payload chunks");
+    const auto plan=msu2::plan_payload_writes(expected.payload.size());
+    check(plan.size()>1,"fixture must require multiple Pair payload writes");
     {
         std::lock_guard<std::mutex> lock(shared->mutex);
         std::array<unsigned,5> windows{};
@@ -729,8 +760,8 @@ void test_pair_partial_payload_recovery_bound(const std::string& root){
         check(windows[1]==1&&windows[2]==1&&windows[3]==1&&windows[4]==1,"initial failed ACK and each recovery must emit exactly one full window");
         for(unsigned instance=2;instance<=4;++instance){
             const auto frame=std::find_if(shared->payload_frames.begin(),shared->payload_frames.end(),[&](const auto& p){return p.first==instance;});
-            check(frame!=shared->payload_frames.end()&&frame->second.size()>=s.chunk&&frame->second.size()<expected.payload.size(),"each recovery must accept a nonzero partial payload before failing");
-            check(frame->second.size()==s.chunk,"each injected failure must occur after exactly one accepted payload chunk");
+            check(frame!=shared->payload_frames.end()&&!frame->second.empty()&&frame->second.size()<expected.payload.size(),"each recovery must accept a nonzero partial payload before failing");
+            check(frame->second.size()==plan.front(),"each injected failure must occur after exactly one accepted payload write");
         }
     }
     unsigned failed=0;
@@ -1027,6 +1058,7 @@ int main(int argc,char** argv){
         if(selected=="all"||selected=="bound")test_reconnect_bound(root);
         if(selected=="all"||selected=="guard-second-window")test_guard_second_window(root);
         if(selected=="all"||selected=="guard-partial-payload")test_guard_partial_payload(root);
+        if(selected=="all"||selected=="write-split")test_write_split(root);
         if(selected=="all"||selected=="guard-residual")test_guard_residual_before_window(root);
         if(selected=="all"||selected=="guard-stop-race")test_guard_stop_competes_with_stop_request(root);
         if(selected=="all"||selected=="pair-late-ack")test_pair_late_ack_recovery(root);

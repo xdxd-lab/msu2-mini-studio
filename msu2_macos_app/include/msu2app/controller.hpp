@@ -1,5 +1,6 @@
 #pragma once
 #include "msu2/image.hpp"
+#include "msu2/session.hpp"
 #include "msu2/transport.hpp"
 #include <functional>
 #include <cstddef>
@@ -21,7 +22,8 @@ struct Settings {
     bool pair=true;
     unsigned hold_open_ms=13;
     unsigned timeout_ms=2000;
-    unsigned chunk=60;
+    msu2::WriteSplit write_split=msu2::WriteSplit::spread;
+    unsigned chunk=60; // write length in bytes, only used with WriteSplit::fixed
     bool auto_reconnect=false; // Legacy preference, never overrides a guard stop.
 };
 struct Snapshot {

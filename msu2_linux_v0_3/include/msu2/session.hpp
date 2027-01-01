@@ -10,10 +10,23 @@ namespace msu2 {
 enum class AckMode { prefix, echo };
 struct ReplyTimeout : std::runtime_error {using std::runtime_error::runtime_error;};
 struct UnexpectedReply : std::runtime_error {using std::runtime_error::runtime_error;};
+// How a display payload is divided into write calls. The bytes and their order
+// are the same in both modes.
+//   fixed   every write is write_chunk bytes, the last one may be shorter
+//   spread  plan_payload_writes(); write_chunk is not used
+enum class WriteSplit { fixed, spread };
+// Write lengths for a display payload, 6..60 B each and all multiples of 6.
+// Consecutive writes (the next 18 B window included) whose total is a multiple
+// of the 64 B USB packet are kept as long as practical: at least 16 writes for
+// every length up to a full frame, against 4 for plain 60 B writes. This only
+// lowers the chance that the host driver ends a transfer on such a multiple;
+// the driver decides how writes are merged.
+std::vector<std::uint8_t> plan_payload_writes(std::size_t payload_bytes);
 struct SessionOptions {
     Milliseconds handshake_timeout{5000};
     Milliseconds io_timeout{2000};
-    std::size_t write_chunk=3840; // Core default; must be a multiple of 6. The macOS App selects 60.
+    std::size_t write_chunk=3840; // Core default; must be a multiple of 6. Used by WriteSplit::fixed.
+    WriteSplit write_split=WriteSplit::fixed; // The macOS App selects spread.
     AckMode ack_mode=AckMode::prefix;
     // Optional, owned by the caller and must outlive the Session. Tracing only
     // observes: the transport call sequence, arguments and timeouts are the
