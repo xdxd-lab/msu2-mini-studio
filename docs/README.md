@@ -8,7 +8,7 @@
 | App 操作 | [操作說明](../msu2_macos_app/README_zh-TW.txt) |
 | 接手、移交 | [交接入口](HANDOFF_zh-TW.md)、[儲存庫工作流程](REPOSITORY_WORKFLOW_zh-TW.md) |
 | 狀態、優先順序 | [現況與待辦](STATUS_zh-TW.md) |
-| Pair 開窗逾時實機測試 | [2027-01-01 測試計畫](MSU2_MINI_PAIR_ACK_TEST_PLAN_20270101_zh-TW.md)、[第二批計畫](MSU2_MINI_PAIR_ACK_TEST_PLAN2_20270101_zh-TW.md)、[實機結果](MSU2_MINI_PAIR_ACK_RESULTS_20270101_zh-TW.md) |
+| Pair 開窗逾時實機測試 | [2027-01-01 測試計畫](MSU2_MINI_PAIR_ACK_TEST_PLAN_20270101_zh-TW.md)、[第二批計畫](MSU2_MINI_PAIR_ACK_TEST_PLAN2_20270101_zh-TW.md)、[第三批計畫](MSU2_MINI_PAIR_ACK_TEST_PLAN3_20270101_zh-TW.md)、[實機結果](MSU2_MINI_PAIR_ACK_RESULTS_20270101_zh-TW.md) |
 | 原始證據位置與公開界線 | [證據索引](EVIDENCE_INDEX_zh-TW.md) |
 | 量測口徑與實作經驗 | [經驗整理](LESSONS_zh-TW.md) |
 | MSU2 Mini 規格、外部程式與韌體工具來源 | [2026-12-01 研究索引](MSU2_MINI_EXTERNAL_EVIDENCE_20261201_zh-TW.md) |
