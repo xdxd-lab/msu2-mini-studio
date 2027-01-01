@@ -239,7 +239,7 @@ struct Controller::Impl {
     void open(const Settings& s,bool recovering=false){
         const bool reconnect=recovering&&verified;
         // Clear frame/patch labels left by an earlier send before a renewal handshake.
-        if(session&&connection.port==s.port&&connection.timeout_ms==s.timeout_ms&&connection.chunk==s.chunk){session->set_trace_context(-1,-1);renew_idle();return;}
+        if(session&&connection.port==s.port&&connection.timeout_ms==s.timeout_ms&&connection.chunk==s.chunk&&connection.write_split==s.write_split){session->set_trace_context(-1,-1);renew_idle();return;}
         close();
         if(!reconnect){identity.clear();verified=false;recovery_time.reset();}
         if(stopped())return;
@@ -262,7 +262,7 @@ struct Controller::Impl {
             trace("connect","open","failed",-1,-1,{reconnect},"device identity changed during open");
             throw std::runtime_error("開啟序列埠時無法確認原裝置");
         }
-        msu2::SessionOptions o;o.io_timeout=msu2::Milliseconds(s.timeout_ms);o.write_chunk=s.chunk;o.trace=diag.get();o.trace_chunks=diag_chunks;
+        msu2::SessionOptions o;o.io_timeout=msu2::Milliseconds(s.timeout_ms);o.write_chunk=s.chunk;o.write_split=s.write_split;o.trace=diag.get();o.trace_chunks=diag_chunks;
         session=std::make_unique<msu2::Session>(*transport,o);
         trace("connect","handshake","begin",-1,-1,{reconnect});
         try{
@@ -332,6 +332,8 @@ struct Controller::Impl {
         log("開始串流："+s.source+" / "+std::to_string(s.fps)+" FPS / "+s.priority+"；紀錄 "+file);
         if(diag)trace("session","meta","stream_begin",-1,-1,{run,s.fps,s.pair,s.differential,s.chunk,s.timeout_ms},
             "source="+s.source+" encoding="+(s.pair?"pair":"raw")+" priority="+s.priority+" hold_open_ms="+std::to_string(s.hold_open_ms)+" auto_reconnect="+(s.auto_reconnect?"1":"0")+" csv=stream_"+std::to_string(run)+".csv");
+        // Separate event: the detail above can already fill its fixed size.
+        if(diag)trace("session","meta","write_split",-1,-1,{},s.write_split==msu2::WriteSplit::spread?"spread":"fixed");
         msu2::LatestFrame<Captured> queue;std::atomic<bool> producer_stop{false};std::atomic<std::uint64_t> capture_missed{0}, captured_total{0};
         // All times are steady_clock. start anchors scheduler time. fps_start restarts
         // on resume, and frames captured before resume_time are dropped as stale.

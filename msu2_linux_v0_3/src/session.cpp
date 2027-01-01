@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <limits>
 #include <stdexcept>
 
 namespace msu2 {
@@ -58,6 +59,82 @@ void record_rx_class(TraceSink& sink,TraceEvent e,const RxTrace& rx,bool matched
         sink.record(e);
     }
 }
+// Write lengths below are counted in 6-byte commands, so a run of writes is a
+// multiple of 64 B exactly when its sum is a multiple of 32.
+using Writes=std::vector<std::uint8_t>;
+constexpr std::size_t packet_units=32, window_units=3;
+constexpr std::size_t main_units=9, filler_units=8, max_units=10;
+constexpr std::size_t run_target=16;  // shortest run of 60 B full frames that completed on hardware
+constexpr std::size_t page_units=4096/6; // Apple's published older driver merges at most one page
+std::size_t shortest_run(const Writes& writes) {
+    std::array<std::size_t,packet_units> seen{}; // position + 1 of each prefix sum
+    std::size_t sum=0,best=std::numeric_limits<std::size_t>::max();
+    seen[0]=1;
+    for(std::size_t i=0;i<=writes.size();++i) {
+        sum=(sum+(i<writes.size()?writes[i]:window_units))%packet_units;
+        if(seen[sum]) best=std::min(best,i+2-seen[sum]);
+        seen[sum]=i+2;
+    }
+    return best;
+}
+// True if, in a payload of up to one page, everything after the first one or
+// two writes is a multiple of 64 B, with or without the next window. Short
+// payloads appeared to leave the host that way.
+bool rest_hits_packet(const Writes& writes) {
+    std::size_t rest=0;
+    for(auto n:writes) rest+=n;
+    if(rest>page_units) return false;
+    for(std::size_t i=0;i<2 && i+1<writes.size();++i) {
+        rest-=writes[i];
+        if(rest%packet_units==0 || (rest+window_units)%packet_units==0) return true;
+    }
+    return false;
+}
+bool acceptable(const Writes& writes) {
+    return shortest_run(writes)>=run_target && !rest_hits_packet(writes);
+}
+// count writes of size, with fillers of other placed every gap writes, the last
+// one followed by tail writes. False if they do not fit.
+bool arrange(Writes& out,std::size_t count,std::size_t size,std::size_t fillers,std::size_t other,std::size_t gap,std::size_t tail) {
+    if(fillers && tail+(fillers-1)*gap>=count) return false;
+    out.assign(count,static_cast<std::uint8_t>(size));
+    for(std::size_t i=0;i<fillers;++i) out[count-1-tail-i*gap]=static_cast<std::uint8_t>(other);
+    return true;
+}
+Writes plan_units(std::size_t total) {
+    Writes writes;
+    // 54 B writes with 0..8 fillers of 48 B. 18 apart and 14 before the end
+    // give runs of 22 or more. Fits every payload above 7512 B.
+    const auto fillers=(main_units-total%main_units)%main_units;
+    if(arrange(writes,(total+fillers)/main_units,main_units,fillers,filler_units,18,14) && acceptable(writes)) return writes;
+    Writes plain(total/max_units,std::uint8_t(max_units));
+    if(total%max_units) plain.push_back(static_cast<std::uint8_t>(total%max_units));
+    if(acceptable(plain)) return plain;
+    // Too short for that spacing: take the fewest writes of one main size plus
+    // up to eight equally spaced fillers that are acceptable.
+    Writes best;
+    for(std::size_t size=main_units;size>=2 && best.empty();--size)
+        for(std::size_t other=max_units;other>=1;--other)
+            for(std::size_t n=0;n<=8 && n*other<=total;++n) {
+                if(other==size || (total-n*other)%size) continue;
+                const auto count=(total-n*other)/size+n;
+                if(!best.empty() && count>=best.size()) continue;
+                bool found=false;
+                for(std::size_t gap=1;gap<=(n>1?24:1) && !found;++gap)
+                    for(std::size_t tail=0;tail<=(n?24:0) && !found;++tail) {
+                        if(!arrange(writes,count,size,n,other,gap,tail)) break;
+                        found=acceptable(writes);
+                    }
+                if(found) best=writes;
+            }
+    return best.empty()?plain:best;
+}
+}
+std::vector<std::uint8_t> plan_payload_writes(std::size_t payload_bytes) {
+    if(payload_bytes==0 || payload_bytes%6) throw std::invalid_argument("payload must be a positive multiple of 6");
+    auto writes=plan_units(payload_bytes/6);
+    for(auto& n:writes) n=static_cast<std::uint8_t>(n*6);
+    return writes;
 }
 Session::Session(Transport& t,SessionOptions o):transport_(t),options_(o),owner_(std::this_thread::get_id()) {
     if(o.handshake_timeout.count()<=0 || o.io_timeout.count()<=0 || o.write_chunk<6 || o.write_chunk%6 || o.write_chunk>65532)
@@ -278,6 +355,8 @@ TransferStats Session::send(const EncodedFrame& frame) {
     require_owner();if(!connected_)throw std::logic_error("handshake required before sending");
     if(frame.payload.empty() || frame.payload.size()%6)throw std::invalid_argument("invalid encoded payload");
     TransferStats stats;
+    // Planned before any I/O, so neither the window nor the payload deadline pays for it.
+    const auto plan=options_.write_split==WriteSplit::spread?plan_payload_writes(frame.payload.size()):std::vector<std::uint8_t>{};
     const char* stage="window_precheck";
     auto stage_start=Clock::now();
     std::size_t pos=0;
@@ -301,7 +380,7 @@ TransferStats Session::send(const EncodedFrame& frame) {
         for(;pos<frame.payload.size();) {
             auto budget=remaining(deadline);
             if(budget.count()==0)throw std::runtime_error("frame payload write deadline exceeded");
-            auto n=std::min(options_.write_chunk,frame.payload.size()-pos);
+            const auto n=plan.empty()?std::min(options_.write_chunk,frame.payload.size()-pos):std::size_t(plan[stats.write_calls-1]);
             const auto chunk_start=options_.trace?Clock::now():Clock::time_point{};
             transport_.write_all(frame.payload.data()+pos,n,budget);
             if(options_.trace) {

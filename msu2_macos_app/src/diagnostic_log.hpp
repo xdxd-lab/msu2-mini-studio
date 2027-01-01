@@ -31,6 +31,8 @@ namespace msu2app {
 // recorded by controller.cpp:
 //   session  meta          run, fps, pair(0/1), differential(0/1), chunk_bytes, timeout_ms;
 //                          detail = source, encoding, priority, hold_open_ms, auto_reconnect, csv
+//                          chunk_bytes is the write length only when write_split is fixed
+//   session  meta          result write_split; detail = spread (planned 6..60 B writes) or fixed
 //   connect  open          begin: reconnect(0/1); ok: reconnect, banner version; failed: reconnect
 //   connect  close         session released
 //   capture  source        capture_us (Source::get duration), slots_missed_now,
