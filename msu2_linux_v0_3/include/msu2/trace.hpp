@@ -11,21 +11,22 @@ namespace msu2 {
 // never carries desktop pixels, Pair colours or payload contents.
 // kind/stage/result must point to string literals (stored, never copied).
 //
-// Device input may mix ACKs with echoes or earlier Flash-read data, so rx[]
-// holds only bytes that the Session's existing acceptance rule identified:
-// the 6-byte MSN banner, the 6-byte MSNCN echo, or the window ACK pattern
-// (2-byte prefix 02 03, or the 6-byte echo in echo mode). Anything else is
-// reported only as counts (rx_total, match_offset, trailing).
+// rx events hold only matched patterns. Opt-in guard events may contain
+// up to six bytes of rejected input (possibly stale device data). Keep
+// diagnostics private. Never copy TX payload into these events.
 //
 // Fields v[0..5] by kind/stage (unused fields are 0; times in microseconds):
-//   io  discard_input       call_us; result=bytes_unavailable (the OS flush
-//                           reports no count, and tracing never reads it)
+//   io  window_precheck|window_tail|handshake_tail  zero-timeout poll_us
+//   io  orientation_tail    drain_us, bytes consumed, bytes missing when the
+//                           prefix matched; result ok|short (never a failure)
+//   guard <stage>           bytes from anomaly to end of read, sample truncated (0/1)
+//                           result unexpected|late, rx[] = first <=6 of those bytes
 //   tx  handshake|window_write|orientation|payload_chunk
 //                           len, write_us, offset, chunk_index
 //   rx  handshake_banner    wait_us, rx_total, reads, first_byte_us, version, match_offset
 //   rx  handshake_echo|window_ack|orientation_ack
 //                           wait_us, rx_total, reads, first_byte_us, match_offset, trailing
-//       result ok|timeout; on timeout match_offset=-1 and rx[] is empty
+//       result ok|timeout|late|unexpected; on failure match_offset=-1 and rx[] is empty
 //   rxclass <same stage>    rx_total, banner_count, msncn_count, prefix_0203_count,
 //                           reads_recorded, reads_not_recorded; result as the rx row.
 //                           Follows every rx row. Counts are occurrences, across
@@ -35,8 +36,7 @@ namespace msu2 {
 //                           prefix = 02 03. These patterns cannot overlap one
 //                           another; repeated 02 03 runs each count. This is a
 //                           classification only, not the ACK acceptance rule;
-//                           other bytes are not classified or kept, and the
-//                           6-byte echo-mode window ACK is not counted.
+//                           a window ACK counts as one prefix, not an echo.
 //   rxread  <same stage>    read_index, t_us (since the wait began, at read
 //                           return), length; result=read. At most 32 per wait
 //                           (see reads_not_recorded); omitted when the wait
@@ -55,7 +55,7 @@ struct TraceEvent {
     std::int32_t patch=-1;
     std::array<std::int64_t,6> v{};
     std::uint8_t rx_len=0;
-    std::array<std::uint8_t,6> rx{}; // identified pattern only, see above
+    std::array<std::uint8_t,6> rx{}; // matched pattern or guard sample
     std::array<char,96> detail{};
 };
 

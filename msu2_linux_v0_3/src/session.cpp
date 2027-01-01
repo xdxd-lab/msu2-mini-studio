@@ -7,6 +7,7 @@
 namespace msu2 {
 namespace {
 using Clock=std::chrono::steady_clock;
+constexpr std::array<std::uint8_t,2> orientation_prefix{2,3};
 Milliseconds remaining(Clock::time_point deadline) {
     const auto delta=deadline-Clock::now();
     if(delta<=Clock::duration::zero()) return Milliseconds(0);
@@ -117,52 +118,146 @@ void Session::wait_pattern(const std::vector<std::uint8_t>& pattern,Milliseconds
     report("timeout",-1);
     throw std::runtime_error("response timeout (check exclusive port access, firmware and ACK mode)");
 }
+// Only the optional local diagnostic sink receives a bounded sample of
+// rejected input. Never copy transmit buffers into trace events.
+void Session::trace_guard(const char* stage,const char* result,const std::uint8_t* data,std::size_t n) const {
+    if(!options_.trace) return;
+    auto e=trace_event("guard",stage,result);
+    e.rx_len=std::uint8_t(std::min(n,e.rx.size()));
+    std::copy_n(data,e.rx_len,e.rx.begin());
+    e.v={std::int64_t(n),n>e.rx_len,0,0,0,0};
+    options_.trace->record(e);
+}
+
+// Bounded evidence for error messages, so the first anomaly is kept even when
+// the optional diagnostic sink is off. Received bytes only, never TX data.
+std::string Session::rx_evidence(const char* stage,const std::uint8_t* data,std::size_t n) const {
+    static constexpr char hex[]="0123456789abcdef";
+    std::string text=std::string(" [stage=")+stage+" frame="+std::to_string(trace_frame_)+" patch="+std::to_string(trace_patch_)+" rx=";
+    for(std::size_t i=0;i<std::min(n,std::size_t(6));++i) {text+=hex[data[i]>>4];text+=hex[data[i]&15];}
+    return text+(n>6?"...":"")+" rx_len="+std::to_string(n)+"]";
+}
+
+void Session::check_input(const char* stage) {
+    std::array<std::uint8_t,512> buf;
+    const auto start=Clock::now();
+    const auto n=transport_.read(buf.data(),buf.size(),Milliseconds(0));
+    if(n>buf.size()) throw std::runtime_error("transport returned an invalid byte count");
+    if(n) {
+        trace_guard(stage,"unexpected",buf.data(),n);
+        throw UnexpectedReply("unexpected response: queued input"+rx_evidence(stage,buf.data(),n));
+    }
+    if(options_.trace) {
+        auto e=trace_event("io",stage,"ok");
+        e.v[0]=trace_us(Clock::now()-start);
+        options_.trace->record(e);
+    }
+}
+
+// Parse from byte zero. Only complete version broadcasts may precede the
+// echo. Drain already queued banners before TX so a queued echo cannot win.
+int Session::wait_control(Reply expected,Clock::time_point deadline,const char* stage) {
+    RxTrace rx;
+    constexpr Command ack{2,3,7,0,0,0};
+    Command packet{};
+    std::size_t used=0;
+    int version=-1;
+    last_response_.clear();
+    auto report=[&](const char* result,bool ok) {
+        if(!options_.trace) return;
+        auto e=trace_event("rx",stage,result);
+        e.v={trace_us(Clock::now()-rx.begin),std::int64_t(rx.total),std::int64_t(rx.reads),rx.first_byte_us,
+             ok?std::int64_t(rx.total)-6:-1,0};
+        if(expected==Reply::banner) {e.v[5]=e.v[4];e.v[4]=ok?version:-1;}
+        if(ok) {e.rx=packet;e.rx_len=6;}
+        options_.trace->record(e);
+        e.rx_len=0;e.rx={};
+        record_rx_class(*options_.trace,e,rx,ok);
+    };
+    std::array<std::uint8_t,512> buf;
+    while(Clock::now()<deadline) {
+        const bool polled=expected==Reply::banner && version>=0 && !used;
+        const auto n=transport_.read(buf.data(),buf.size(),polled?Milliseconds(0):std::min(remaining(deadline),Milliseconds(50)));
+        const bool late=Clock::now()>=deadline;
+        if(n>buf.size()) throw std::runtime_error("transport returned an invalid byte count");
+        if(n && options_.trace) rx.add(buf.data(),n);
+        if(late) {
+            if(n) trace_guard(stage,"late",buf.data(),n);
+            report(n?"late":"timeout",false);
+            throw ReplyTimeout("response timeout: control reply deadline"+(n?rx_evidence(stage,buf.data(),n):used?rx_evidence(stage,packet.data(),used):std::string{}));
+        }
+        if(polled && !n) {report("ok",true);return version;}
+        for(std::size_t i=0;i<n;++i) {
+            const auto byte=buf[i];
+            const bool digit=byte>='0' && byte<='9';
+            const bool banner=expected!=Reply::window &&
+                (used<4 ? byte==handshake_command[used] : digit && (used==4 || packet[4]!='C'));
+            const bool echo=expected==Reply::echo && byte==handshake_command[used] && (used!=5 || packet[4]=='C');
+            if(!(banner || echo || (expected==Reply::window && byte==ack[used]))) {
+                trace_guard(stage,"unexpected",buf.data()+i,n-i);
+                report("unexpected",false);
+                throw UnexpectedReply("unexpected response: invalid control byte"+rx_evidence(stage,buf.data()+i,n-i));
+            }
+            packet[used++]=byte;
+            if(used!=packet.size()) continue;
+            used=0;
+            if(banner) {version=(packet[4]-'0')*10+packet[5]-'0';continue;}
+            if(i+1<n) {
+                trace_guard(stage,"unexpected",buf.data()+i+1,n-i-1);
+                report("unexpected",false);
+                throw UnexpectedReply("unexpected response: trailing data"+rx_evidence(stage,buf.data()+i+1,n-i-1));
+            }
+            last_response_.assign(packet.begin(),packet.end());
+            report("ok",true);
+            return version;
+        }
+    }
+    report("timeout",false);
+    throw ReplyTimeout("response timeout: incomplete control reply"+(used?rx_evidence(stage,packet.data(),used):std::string{}));
+}
+
 int Session::handshake() {
     require_owner();connected_=false;
     const char* stage="handshake_banner";
     auto stage_start=Clock::now();
     try {
-        // Do not flush on entry: a valid banner may already be queued.
-        const auto deadline=Clock::now()+options_.handshake_timeout;
-        std::vector<std::uint8_t> pending;
-        std::array<std::uint8_t,512> buf{};
-        RxTrace rx;
-        int version=-1;
-        std::int64_t match_offset=-1;
-        while(Clock::now()<deadline && version<0) {
-            auto n=transport_.read(buf.data(),buf.size(),std::min(remaining(deadline),Milliseconds(50)));
-            if(n>buf.size()) throw std::runtime_error("transport returned an invalid byte count");
-            if(!n) continue;
-            if(options_.trace) rx.add(buf.data(),n);
-            pending.insert(pending.end(),buf.begin(),buf.begin()+static_cast<std::ptrdiff_t>(n));
-            for(std::size_t i=0;i+6<=pending.size();++i) {
-                auto* b=pending.data()+i;
-                if(b[0]==0 && b[1]=='M' && b[2]=='S' && b[3]=='N' && b[4]>='0' && b[4]<='9' && b[5]>='0' && b[5]<='9') {
-                    version=(b[4]-'0')*10+b[5]-'0';match_offset=std::int64_t(rx.trimmed+i);break;
-                }
-            }
-            if(pending.size()>5) {rx.trimmed+=pending.size()-5;pending.erase(pending.begin(),pending.end()-5);}
-        }
-        if(options_.trace) {
-            auto e=trace_event("rx",stage,version<0?"timeout":"ok");
-            e.v={trace_us(Clock::now()-rx.begin),std::int64_t(rx.total),std::int64_t(rx.reads),rx.first_byte_us,version,match_offset};
-            if(version>=0) {e.rx={0,'M','S','N',std::uint8_t('0'+version/10),std::uint8_t('0'+version%10)};e.rx_len=6;}
-            options_.trace->record(e);
-            e.rx_len=0;
-            record_rx_class(*options_.trace,e,rx,version>=0);
-        }
-        if(version<0) throw std::runtime_error("no MSN version banner; close other screen apps and replug the MINI");
-        stage="handshake"; stage_start=Clock::now();
+        const int version=wait_control(Reply::banner,stage_start+options_.handshake_timeout,stage);
+        stage="handshake";stage_start=Clock::now();
         transport_.write_all(handshake_command.data(),handshake_command.size(),options_.io_timeout);
-        if(options_.trace) trace_tx(stage,handshake_command.size(),trace_us(Clock::now()-stage_start));
-        stage="handshake_echo"; stage_start=Clock::now();
-        wait_pattern({handshake_command.begin(),handshake_command.end()},options_.io_timeout,stage);
+        const auto written=Clock::now();
+        if(options_.trace) trace_tx(stage,handshake_command.size(),trace_us(written-stage_start));
+        stage="handshake_echo"; stage_start=written;
+        wait_control(Reply::echo,written+options_.io_timeout,stage);
+        stage="handshake_tail";stage_start=Clock::now();
+        check_input(stage);
         connected_=true;return version;
     } catch(...) {trace_failure(stage,0,trace_us(Clock::now()-stage_start));throw;}
 }
 void Session::await_lcd(const Command& cmd,const char* stage) {
     if(options_.ack_mode==AckMode::echo) wait_pattern({cmd.begin(),cmd.end()},options_.io_timeout,stage);
-    else wait_pattern({2,3},options_.io_timeout,stage); // established legacy prefix only, not a frame-complete receipt
+    else wait_pattern({orientation_prefix.begin(),orientation_prefix.end()},options_.io_timeout,stage); // established legacy prefix only, not a frame-complete receipt
+}
+// The prefix rule may accept 02 03 while the last four bytes of the same
+// reply are still in transit. Consume only those bytes, so the next window
+// precheck does not mistake them for an anomaly. Acceptance is unchanged: a
+// device that answers with two bytes merely waits out this short bound.
+void Session::drain_orientation_tail(const char* stage) {
+    const auto start=Clock::now();
+    const auto deadline=start+std::min(options_.io_timeout,Milliseconds(50));
+    const auto match=std::search(last_response_.begin(),last_response_.end(),orientation_prefix.begin(),orientation_prefix.end());
+    const auto seen=static_cast<std::size_t>(last_response_.end()-match);
+    std::array<std::uint8_t,6> buf{};
+    const auto missing=seen<buf.size()?buf.size()-seen:0;
+    std::size_t used=0;
+    while(used<missing && Clock::now()<deadline) {
+        const auto n=transport_.read(buf.data()+used,missing-used,remaining(deadline));
+        if(n>missing-used) throw std::runtime_error("transport returned an invalid byte count");
+        used+=n;
+    }
+    if(!options_.trace) return;
+    auto e=trace_event("io",stage,used==missing?"ok":"short");
+    e.v={trace_us(Clock::now()-start),std::int64_t(used),std::int64_t(missing),0,0,0};
+    options_.trace->record(e);
 }
 void Session::set_orientation(unsigned value) {
     require_owner();if(!connected_)throw std::logic_error("handshake required before orientation");
@@ -175,29 +270,30 @@ void Session::set_orientation(unsigned value) {
         if(options_.trace) trace_tx(stage,cmd.size(),trace_us(Clock::now()-stage_start));
         stage="orientation_ack"; stage_start=Clock::now();
         await_lcd(cmd,stage);
+        stage="orientation_tail"; stage_start=Clock::now();
+        drain_orientation_tail(stage);
     } catch(...) {connected_=false;trace_failure(stage,0,trace_us(Clock::now()-stage_start));throw;}
 }
 TransferStats Session::send(const EncodedFrame& frame) {
     require_owner();if(!connected_)throw std::logic_error("handshake required before sending");
     if(frame.payload.empty() || frame.payload.size()%6)throw std::invalid_argument("invalid encoded payload");
     TransferStats stats;
-    const char* stage="discard_input";
+    const char* stage="window_precheck";
     auto stage_start=Clock::now();
     std::size_t pos=0;
+    last_response_.clear();
     try {
-        transport_.discard_input(); // discard completed prior traffic, never pending output
-        if(options_.trace) {
-            auto e=trace_event("io",stage,"bytes_unavailable");
-            e.v[0]=trace_us(Clock::now()-stage_start);
-            options_.trace->record(e);
-        }
+        check_input(stage);
         const auto start=Clock::now();
         stage="window_write"; stage_start=start;
         transport_.write_all(frame.window.data(),frame.window.size(),options_.io_timeout);
-        if(options_.trace) trace_tx(stage,frame.window.size(),trace_us(Clock::now()-start));
+        const auto written=Clock::now();
+        if(options_.trace) trace_tx(stage,frame.window.size(),trace_us(written-start));
         stats.write_calls=1;
-        stage="window_ack"; stage_start=Clock::now();
-        await_lcd({2,3,7,0,0,0},stage);
+        stage="window_ack"; stage_start=written;
+        wait_control(Reply::window,written+options_.io_timeout,stage);
+        stage="window_tail";stage_start=Clock::now();
+        check_input(stage);
         const auto after_ack=Clock::now();
         const auto deadline=after_ack+options_.io_timeout;
         stage="payload_write"; stage_start=after_ack;

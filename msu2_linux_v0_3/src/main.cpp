@@ -94,7 +94,8 @@ void help() {
 
 Sources: --pattern bars|solid|checker|gradient|noise|moving OR --input P6/P3.ppm.
 Images are resized/cropped to 160x80. Default: bars; stream default: moving.
-Transport options: --timeout-ms 2000 --chunk 60 --ack prefix|echo
+Transport options: --timeout-ms 2000 --chunk 60 --ack prefix|echo (orientation only)
+  Display windows always require exactly 02 03 07 00 00 00 before timeout.
   prefix is the documented legacy 02 03 response check, NOT frame completion.
   echo requires a complete echoed LCD command; experimental firmware-dependent.
   chunk must be a multiple of 6; use 60 to compare legacy small writes.

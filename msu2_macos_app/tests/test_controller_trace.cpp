@@ -98,8 +98,9 @@ void verify(const std::string& dir){
             check(f[1]=="rx"&&f[3]=="ok","raw bytes only on identified successful RX");
             const bool banner=f[2]=="handshake_banner"&&f[13]=="004d534e3031";
             const bool echo=f[2]=="handshake_echo"&&f[13]=="004d534e434e";
-            const bool ack=(f[2]=="window_ack"||f[2]=="orientation_ack")&&f[13]=="0203";
-            check(banner||echo||ack,"unexpected raw RX bytes in CSV");
+            const bool ack=f[2]=="window_ack"&&f[13]=="020307000000";
+            const bool orientation_ack=f[2]=="orientation_ack"&&f[13]=="0203";
+            check(banner||echo||ack||orientation_ack,"unexpected raw RX bytes in CSV");
         }
         if(f[1]=="rxclass"||f[1]=="rxread")check(rx==0&&f[13].empty(),"RX classification must not expose bytes");
         if(f[1]=="session"&&f[2]=="meta"&&f[3]=="stream_begin"){meta=true;check(f[6]=="1"&&f[7]=="30"&&f[8]=="1"&&f[9]=="1"&&f[10]=="60"&&f[11]=="30","stream metadata values");check(f[14].find("source=moving")!=std::string::npos&&f[14].find("csv=stream_1.csv")!=std::string::npos,"stream metadata detail");}

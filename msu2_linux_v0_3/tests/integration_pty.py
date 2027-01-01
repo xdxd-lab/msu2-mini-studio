@@ -126,7 +126,7 @@ class MiniDecoder:
 
 
 class MiniPeer:
-    def __init__(self, master, ack="prefix", greeting=True, no_ack=False,
+    def __init__(self, master, ack="echo", greeting=True, no_ack=False,
                  corrupt_echo=False, disconnect=False, ack_delay=0.0, fail_window=None,
                  ack_delay_first=0.0, fail_second_wrap_patch=False):
         self.master = master
@@ -149,7 +149,7 @@ class MiniPeer:
         self.thread = threading.Thread(target=self.run, daemon=True)
 
     def fragmented(self, data):
-        # Deliberately split patterns over OS reads, with unrelated noise first.
+        # Deliberately split patterns over OS reads. Noise is a separate negative case.
         for byte in data:
             if self.stop.is_set():
                 return
@@ -162,7 +162,7 @@ class MiniPeer:
             while not self.stop.is_set():
                 now = time.monotonic()
                 if self.greeting and not self.handshakes and now - last_hello > 0.035:
-                    self.fragmented(b"noise\x00MSNx!" + HELLO)
+                    self.fragmented((b"noise\x00MSNx!" if self.greeting=="noise" else b"") + HELLO)
                     last_hello = time.monotonic()
                 ready, _, _ = select.select([self.master], [], [], 0.01)
                 if not ready:
@@ -187,7 +187,7 @@ class MiniPeer:
                         if self.corrupt_echo:
                             self.fragmented(b"\x00MSNCX")
                         else:
-                            self.fragmented(b"junk\x00MSNXN" + WAKE)
+                            self.fragmented(HELLO + WAKE)
                         continue
                     action = self.decoder.command(command)
                     if action == "ack":
@@ -206,8 +206,8 @@ class MiniPeer:
                             delay = self.ack_delay_first if self.decoder.windows == 1 else self.ack_delay
                             if delay:
                                 self.stop.wait(delay)
-                            reply = command if self.ack == "echo" else b"\x02\x03\x91\x92\x93\x94"
-                            self.fragmented(b"\xa5\x02\x01\xff" + reply)
+                            reply = command if self.ack != "prefix" else b"\x02\x03\x91\x92\x93\x94"
+                            self.fragmented((b"\xa5\x02\x01\xff" if self.ack=="noise" else b"") + reply)
         except Exception as exc:
             if not self.stop.is_set():
                 self.error = exc
@@ -1022,16 +1022,23 @@ def main():
         result, peer, _ = run_cli(binary, ["probe", "--timeout-ms", "500"])
         require(peer.handshakes == 1 and not peer.decoder.frames, "probe must only handshake")
         require("16" in result.stdout + result.stderr, "probe should report version 16")
-        print("PASS PTY probe: fragmented noisy ASCII16 greeting and exact echo")
+        print("PASS PTY probe: fragmented ASCII16 greeting and exact echo")
         for mode, chunk, ack in (("raw", "60", "prefix"), ("pair", "3840", "prefix"), ("pair", "60", "echo")):
             _, peer, _ = run_cli(binary, ["send", "--input", str(fixture), "--mode", mode,
                                           "--chunk", chunk, "--ack", ack, "--timeout-ms", "500"],
-                                 peer_options={"ack": ack})
+                                 peer_options={"ack": "echo"})
             require(peer.decoder.frames == [expected], "send must reconstruct exactly one independent fixture frame")
             require(peer.decoder.windows == 1 and not peer.decoder.orientations, "send starts one window without implicit orientation")
             if mode == "raw":
                 require(peer.decoder.frame_bytes == [39018], "PTY full raw wire golden")
-        print("PASS PTY send: raw/pair, 60/3840B chunks, prefix/experimental echo ACK")
+        print("PASS PTY send: raw/pair, 60/3840B chunks, exact window ACK for both orientation modes")
+        # The orientation reply arrives byte by byte; its tail must not stop the window after it.
+        for ack in ("prefix", "echo"):
+            _, peer, _ = run_cli(binary, ["send", "--input", str(fixture), "--orientation", "1",
+                                          "--ack", ack, "--timeout-ms", "500"])
+            require(peer.decoder.orientations == [1] and peer.decoder.frames == [expected],
+                    "a fragmented orientation reply must be followed by one complete frame")
+        print("PASS PTY orientation then send: fragmented reply, both ACK modes")
         _, peer, _ = run_cli(binary, ["stream", "--pattern", "moving", "--frames", "8", "--fps", "200",
                                       "--timeout-ms", "750", "--csv", str(directory / "stream.csv")],
                              peer_options={"ack_delay": 0.035}, bound=8.0)
@@ -1058,6 +1065,9 @@ def main():
         diff_bench_checks(binary, directory)
         negative = [
             (["probe", "--timeout-ms", "100"], {"greeting": False}, "silent handshake"),
+            (["probe", "--timeout-ms", "100"], {"greeting": "noise"}, "unexpected before banner"),
+            (["send", "--input", str(fixture), "--timeout-ms", "100"], {"ack": "noise"}, "unexpected before ACK"),
+            (["send", "--input", str(fixture), "--timeout-ms", "100"], {"ack": "prefix"}, "prefix mode wrong tail"),
             (["probe", "--timeout-ms", "100"], {"corrupt_echo": True}, "incorrect exact handshake echo"),
             (["send", "--input", str(fixture), "--timeout-ms", "100"], {"no_ack": True}, "missing window ACK"),
             (["send", "--input", str(fixture), "--timeout-ms", "100"], {"disconnect": True}, "disconnect at window ACK"),
@@ -1068,8 +1078,12 @@ def main():
             require(not peer.decoder.frames, "failed operation completed an unexpected frame")
             diagnostic = (result.stdout + result.stderr).lower()
             if name == "silent handshake":
-                require("no msn version banner" in diagnostic,
+                require("response timeout" in diagnostic,
                         "silent peer should be classified as a missing handshake banner")
+            elif options.get("corrupt_echo") or options.get("ack") or options.get("greeting")=="noise":
+                require("unexpected response" in diagnostic, name + " must reject invalid bytes immediately")
+                require(len(peer.raw_received) == (24 if options.get("ack") else 6 if options.get("corrupt_echo") else 0),
+                        name + " sent unexpected data after failure")
             elif name == "disconnect at window ACK":
                 require("serial read:" in diagnostic or "response timeout" in diagnostic,
                         "disconnect should be distinguishable as transport EOF/I/O or bounded ACK timeout")

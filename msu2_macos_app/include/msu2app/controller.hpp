@@ -22,17 +22,19 @@ struct Settings {
     unsigned hold_open_ms=13;
     unsigned timeout_ms=2000;
     unsigned chunk=60;
-    bool auto_reconnect=false;
+    bool auto_reconnect=false; // Legacy preference, never overrides a guard stop.
 };
 struct Snapshot {
     std::string state="disconnected", message="尚未連線", port, log_directory;
     int firmware_banner=-1;
+    bool guard_stopped=false;
+    std::string guard_reason;
     bool connected=false, streaming=false, paused=false, busy=false;
     // dropped is the consumer's source-frame ID gap count, not queue replacement
     // count or LCD frame loss. A successful logical update may send several rectangles.
     std::uint64_t sent=0, unchanged=0, dropped=0, bytes=0;
     std::uint64_t capture_dropped=0, queue_dropped=0; // capture slots missed / waiting frames replaced
-    std::uint64_t handshake_failures=0, ack_timeouts=0, transport_errors=0, reconnects=0;
+    std::uint64_t handshake_failures=0, ack_timeouts=0, reply_errors=0, transport_errors=0, reconnects=0;
     // Rates are cumulative over the current active stream segment (reset on resume).
     // host_fps counts completed logical updates (possibly multiple rectangles).
     double capture_fps=0, processed_fps=0, host_fps=0;

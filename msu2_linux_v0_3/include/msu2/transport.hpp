@@ -9,6 +9,7 @@
 namespace msu2 {
 using Milliseconds = std::chrono::milliseconds;
 // All operations are synchronous and owned by a single session thread.
+// read with a zero timeout polls queued input without waiting.
 // read returns 0 on timeout; disconnect/system errors throw std::runtime_error.
 // write_all uses one deadline for the complete buffer, handles partial writes,
 // and returns only after the OS has accepted all bytes (not LCD completion).

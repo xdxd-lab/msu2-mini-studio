@@ -79,7 +79,8 @@ host_update_fps 只代表主機完成的區域或全幅更新，不能視為 LCD
   重新握手尚未納入本候選版，因此三種排程不處理會話失效。
 - 3840-byte 區塊的第二開窗問題與上述閒置 MSN 路徑不同；連續移動中的
   偶發逾時也需分別排查。macOS 45..60 FPS 初掃沒有呈現明確失效 FPS 門檻。
-- prefix ACK 只驗證舊協定的 02 03 前綴，OS write_all 只代表主機提交；
+- --ack prefix|echo 僅影響方向命令。每窗前檢查殘留，限期內只接受完整 02 03 07 00 00 00。
+  握手只接受版本廣播及送出後的完整 MSNCN 回送。異常退出，OS write_all 只代表主機提交，
   分區統計與成功退出不等於 LCD 實際完成或沒有殘影。
 
 來源測試規則參考同工作區 docs/STATIC_TRANSITION_ASTRA_ANALYSIS_20261011_zh-TW.txt
