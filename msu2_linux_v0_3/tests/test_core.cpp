@@ -170,8 +170,11 @@ public:
     Bytes output, parser;
     std::vector<std::size_t> write_lengths;
     std::vector<msu2::Milliseconds> write_budgets;
-    std::vector<std::string> events;
-    bool echo_handshake=true, ack=true, ack_exact=false, corrupt_echo=false;
+    bool echo_handshake=true, ack=true, corrupt_echo=false;
+    // Window replies are exact by default. Orientation replies keep the noisy,
+    // wrong-tail form, because that wait still uses the older prefix rule.
+    Bytes noise_before_echo, noise_before_ack, window_reply{2,3,7,0,0,0};
+    bool exact_orientation=false;
     int discard_count=0, reads=0, fail_write_call=-1;
     bool read_failure=false, fail_payload=false, discard_failure=false, invalid_read_count=false;
     msu2::Milliseconds payload_delay{0};
@@ -180,7 +183,7 @@ public:
             input.emplace_back(bytes.begin()+p,bytes.begin()+std::min(p+fragment,bytes.size()));
     }
     void greeting(const Bytes& bytes=Bytes{0,'M','S','N','1','6'}) {
-        push(Bytes{0xAA,'M',0,'M','S',0,'N','x','y'}); push(bytes);
+        push(bytes);
     }
     std::size_t read(std::uint8_t* dst,std::size_t capacity,msu2::Milliseconds timeout) override {
         ++reads;
@@ -193,7 +196,6 @@ public:
         return n;
     }
     void write_all(const std::uint8_t* src,std::size_t length,msu2::Milliseconds timeout) override {
-        events.emplace_back("write");
         if (static_cast<int>(write_lengths.size())==fail_write_call || (fail_payload && length && src[0]==4))
             throw std::runtime_error("fake write failure");
         if (length && src[0]==4 && payload_delay.count()) {
@@ -206,14 +208,16 @@ public:
         while (parser.size()>=6) {
             Bytes c(parser.begin(),parser.begin()+6); parser.erase(parser.begin(),parser.begin()+6);
             if (c==Bytes(msu2::handshake_command.begin(),msu2::handshake_command.end())) {
-                if (echo_handshake) { push(Bytes{0x19,0,'M','S','N','X','N'}); if (corrupt_echo) c[5]='X'; push(c); }
-            } else if (c==Bytes{2,3,7,0,0,0} || (c[0]==2 && c[1]==3 && c[2]==10)) {
-                if (ack) { push(Bytes{0x13,2,1,0x99}); push(ack_exact?c:Bytes{2,3,0xE1,0xA2,0xB3,0xC4}); }
+                if (echo_handshake) { push(noise_before_echo); if (corrupt_echo) c[5]='X'; push(c); }
+            } else if (c==Bytes{2,3,7,0,0,0}) {
+                if (ack) { push(noise_before_ack); push(window_reply); }
+            } else if (c[0]==2 && c[1]==3 && c[2]==10) {
+                if (ack) { push(Bytes{0x13,2,1,0x99}); push(exact_orientation?c:Bytes{2,3,0xE1,0xA2,0xB3,0xC4}); }
             }
         }
     }
     void discard_input() override {
-        ++discard_count; events.emplace_back("discard");
+        ++discard_count;
         if (discard_failure) throw std::runtime_error("fake input purge failure");
         input.clear();
     }
@@ -237,13 +241,12 @@ void session_tests() {
     const std::size_t delayed_chunks=(f.payload.size()+59)/60;
     {
         FakeTransport t; t.greeting(); msu2::Session s(t,fast_options());
-        check(s.handshake()==16 && s.connected(),"fragmented noisy greeting and exact echo");
+        check(s.handshake()==16 && s.connected(),"fragmented greeting and exact echo");
         check(t.output==Bytes({0,'M','S','N','C','N'}),"host handshake command exact");
-        t.push(Bytes{2,3,0xAA,0xAA,0xAA,0xAA}); // stale ack must be purged before window.
-        const auto start=t.output.size(); const auto prior=t.events.size(); const auto discards=t.discard_count;
+        const auto start=t.output.size(); const auto discards=t.discard_count;
         const auto prior_calls=t.write_lengths.size();
         const auto stats=s.send(f);
-        check(t.discard_count==discards+1 && t.events[prior]=="discard","each frame clears stale input before any write");
+        check(t.discard_count==discards && t.input.empty(),"a frame never purges input silently");
         Bytes expected(f.window.begin(),f.window.end()); expected.insert(expected.end(),f.payload.begin(),f.payload.end());
         check(Bytes(t.output.begin()+start,t.output.end())==expected,"send exactly window+payload; no 09 tail or default orientation");
         check(stats.bytes==f.wire_bytes(),"transfer byte statistics");
@@ -254,6 +257,8 @@ void session_tests() {
         s.send(f); check(t.output.size()==6+2*f.wire_bytes(),"second frame serialized once");
         s.set_orientation(1);
         check(std::equal(t.output.end()-6,t.output.end(),msu2::Command{2,3,10,1,0,0}.begin()),"orientation writes exact command");
+        check(t.input.empty(),"the fragmented orientation reply is fully consumed");
+        s.send(f); check(s.connected(),"a window directly after orientation is not stopped by that reply's tail");
         std::atomic<bool> wrong=false;
         std::thread worker([&]{try{s.send(f);}catch(const std::logic_error&){wrong=true;}}); worker.join();
         check(wrong && s.connected(),"session rejects wrong thread without corrupting connection");
@@ -270,26 +275,46 @@ void session_tests() {
         check(Clock::now()-start<std::chrono::milliseconds(300),"handshake timeout bounded");
     }
     {
+        // Junk that older rules skipped. Each byte is its own read.
+        FakeTransport t; t.push(Bytes{0xAA,'M',0,'M','S',0,'N','x','y'}); t.greeting(); msu2::Session s(t,fast_options());
+        rejects([&]{s.handshake();},"noise before the greeting is rejected");
+        check(!s.connected() && t.output.empty(),"noisy greeting cannot trigger host wake command");
+    }
+    {
+        FakeTransport t; t.greeting(); t.noise_before_echo={0x19,0,'M','S','N','X','N'}; msu2::Session s(t,fast_options());
+        rejects([&]{s.handshake();},"noise before the MSNCN echo is rejected");
+        check(!s.connected() && t.output.size()==6,"handshake command is not repeated after noise");
+    }
+    {
         FakeTransport t; t.greeting(); t.corrupt_echo=true; msu2::Session s(t,fast_options());
         rejects([&]{s.handshake();},"handshake prefix does not substitute for exact MSNCN echo");
         check(!s.connected(),"bad echo stays disconnected");
     }
     {
-        FakeTransport t; t.greeting(); t.ack_exact=true; msu2::Session s(t,fast_options(msu2::AckMode::echo));
-        s.handshake(); s.send(f); check(s.connected(),"experimental echo mode exact six-byte ack succeeds");
+        // The ACK mode selects the orientation rule only; windows are exact in both.
+        for (const auto mode:{msu2::AckMode::prefix,msu2::AckMode::echo}) {
+            FakeTransport t; t.greeting(); t.exact_orientation=mode==msu2::AckMode::echo; msu2::Session s(t,fast_options(mode));
+            s.handshake(); s.send(f); s.set_orientation(1); s.send(f); check(s.connected(),"exact six-byte window ACK succeeds in both modes");
+            t.window_reply={2,3,0xE1,0xA2,0xB3,0xC4};
+            const auto start=t.output.size();
+            rejects([&]{s.send(f);},"both modes reject a window reply with only the prefix");
+            check(!s.connected() && t.output.size()==start+18,"a wrong tail sends no payload");
+        }
+        FakeTransport t; t.greeting(); msu2::Session s(t,fast_options(msu2::AckMode::echo)); s.handshake();
+        rejects([&]{s.set_orientation(1);},"echo mode still rejects a prefix-only orientation reply");
+        check(!s.connected(),"orientation ack failure invalidates connection");
     }
     {
-        FakeTransport t; t.greeting(); msu2::Session s(t,fast_options(msu2::AckMode::echo)); s.handshake();
-        rejects([&]{s.send(f);},"experimental echo mode rejects only matching prefix");
-        check(!s.connected(),"echo ack failure invalidates connection");
+        FakeTransport t; t.greeting(); t.noise_before_ack={0x13,2,1,0x99}; msu2::Session s(t,fast_options()); s.handshake();
+        rejects([&]{s.send(f);},"noise before the window ACK is rejected");
+        check(!s.connected() && t.output.size()==6+18,"noise before the window ACK sends no payload");
     }
-    for (int failure=0;failure<5;++failure) {
+    for (int failure=0;failure<4;++failure) {
         FakeTransport t; t.greeting(); msu2::Session s(t,fast_options()); s.handshake();
         if (failure==0) t.ack=false;
         if (failure==1) t.fail_write_call=static_cast<int>(t.write_lengths.size());
         if (failure==2) t.fail_payload=true;
         if (failure==3) t.read_failure=true;
-        if (failure==4) t.discard_failure=true;
         const auto start=Clock::now(); rejects([&]{s.send(f);},"send IO/ack failure rejected");
         check(!s.connected(),"all send transport and ack failures invalidate connection");
         check(Clock::now()-start<std::chrono::milliseconds(300),"send failure bounded");
@@ -297,8 +322,14 @@ void session_tests() {
         check(t.output.size()==size,"invalidated session writes no further data");
     }
     {
-        FakeTransport t; t.greeting(); msu2::Session s(t,fast_options()); s.handshake(); t.ack=false;
-        t.push(Bytes{2,3}); rejects([&]{s.send(f);},"stale matching ack is discarded and cannot complete new window");
+        FakeTransport t; t.greeting(); msu2::Session s(t,fast_options()); s.handshake();
+        t.push(Bytes{2,3,7,0,0,0}); rejects([&]{s.send(f);},"stale matching ack stops the session before a new window");
+        check(!s.connected() && t.output.size()==6 && t.discard_count==0,"stale input sends zero window bytes and is not purged");
+    }
+    {
+        FakeTransport t; t.greeting(); msu2::Session s(t,fast_options()); s.handshake(); t.discard_failure=true;
+        rejects([&]{s.set_orientation(1);},"orientation still purges input and reports a purge failure");
+        check(!s.connected() && t.output.size()==6,"failed purge invalidates the session before any command");
     }
     {
         FakeTransport t; t.greeting(); msu2::Session s(t,fast_options()); s.handshake(); t.payload_delay=msu2::Milliseconds{6};

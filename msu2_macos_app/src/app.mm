@@ -82,7 +82,7 @@ NSView *form_row(NSString *title, NSView *control) {
     NSTextField *deviceHint, *statusLabel, *imageLabel, *fpsField, *holdField, *timeoutField;
     NSTextField *rateMetric, *framesMetric, *errorsMetric, *latencyMetric, *previewHint, *flashPathLabel, *flashRangeLabel, *pageField;
     NSTextField *downloadPageField, *downloadRangeLabel, *downloadFolderLabel, *downloadStatusLabel;
-    NSButton *connectButton, *disconnectButton, *startButton, *pauseButton, *stopButton, *sendButton, *flashButton, *flashCancelButton, *autoReconnectButton;
+    NSButton *connectButton, *disconnectButton, *startButton, *pauseButton, *stopButton, *sendButton, *flashButton, *flashCancelButton;
     NSButton *downloadButton, *downloadCancelButton, *downloadFolderButton, *downloadOpenButton;
     NSTabView *tabs;
     MSU2PreviewView *previewView, *flashPreview, *downloadPreview;
@@ -217,10 +217,9 @@ NSView *form_row(NSString *title, NSView *control) {
     holdField = [NSTextField textFieldWithString:@"13"]; holdField.delegate = self; [holdField.widthAnchor constraintEqualToConstant:50].active = YES;
     timeoutField = [NSTextField textFieldWithString:@"2000"]; timeoutField.delegate = self; [timeoutField.widthAnchor constraintEqualToConstant:66].active = YES;
     auto *transport = stack(@[label(@"Hold", 12), holdField, label(@"ms", 12), label(@"ACK", 12), timeoutField, label(@"ms", 12)], NSUserInterfaceLayoutOrientationHorizontal, 7);
-    autoReconnectButton = [NSButton checkboxWithTitle:@"傳輸中斷後自動重新連線" target:self action:@selector(settingsChanged:)];
     auto *left = stack(@[label(@"輸入與傳送設定", 15), form_row(@"畫面來源", sourcePopup), sourceActions, imageLabel,
         form_row(@"目標速度", fpsRow), form_row(@"畫面更新", updatePopup), form_row(@"編碼方式", encodingPopup),
-        form_row(@"優先區域", priorityPopup), transport, autoReconnectButton,
+        form_row(@"優先區域", priorityPopup), transport, label(@"回覆異常即停送，須手動重新連線。", 12),
         label(@"變更設定後，停止並重新開始串流即可套用。", 11, NSColor.secondaryLabelColor)], NSUserInterfaceLayoutOrientationVertical, 11);
     previewView = [[MSU2PreviewView alloc] initWithFrame:NSZeroRect];
     [previewView.widthAnchor constraintEqualToConstant:500].active = YES; [previewView.heightAnchor constraintEqualToConstant:264].active = YES;
@@ -233,7 +232,7 @@ NSView *form_row(NSString *title, NSView *control) {
     auto *actions = stack(@[startButton, pauseButton, stopButton, sendButton, spacer()], NSUserInterfaceLayoutOrientationHorizontal);
     rateMetric = label(@"來源取得  0.0 FPS  /  主機更新  0.0 次/秒\nLCD 實際更新率：未量測", 12);
     framesMetric = label(@"傳送  0  /  未變更  0\n排程丟幀  0", 12);
-    errorsMetric = label(@"ACK 逾時  0  /  握手失敗  0\n傳輸錯誤  0  /  重連  0", 12);
+    errorsMetric = label(@"ACK 逾時  0  /  握手失敗  0\n回覆異常  0  /  傳輸錯誤  0  /  重連  0", 12);
     latencyMetric = label(@"ACK  0.0 ms\n寫入  0.0 ms", 12);
     auto *metrics = stack(@[rateMetric, spacer(), framesMetric, spacer(), errorsMetric, spacer(), latencyMetric], NSUserInterfaceLayoutOrientationHorizontal, 12);
     auto *root = stack(@[upper, actions, metrics], NSUserInterfaceLayoutOrientationVertical, 16);
@@ -323,7 +322,6 @@ NSView *form_row(NSString *title, NSView *control) {
     select_value(updatePopup, [d stringForKey:@"update"]); select_value(encodingPopup, [d stringForKey:@"encoding"]);
     fpsField.stringValue = ns(std::to_string([d integerForKey:@"fps"])); holdField.stringValue = ns(std::to_string([d integerForKey:@"hold"]));
     timeoutField.stringValue = ns(std::to_string([d integerForKey:@"timeout"])); pageField.stringValue = ns(std::to_string([d integerForKey:@"page"]));
-    autoReconnectButton.state = [d boolForKey:@"reconnect"] ? NSControlStateValueOn : NSControlStateValueOff;
     imagePath = [d stringForKey:@"image"]; if (!imagePath) imagePath = @"";
     imageLabel.stringValue = imagePath.length ? imagePath.lastPathComponent : @"尚未選擇圖片";
     [self updateFlashRange];
@@ -340,7 +338,7 @@ NSView *form_row(NSString *title, NSView *control) {
     s.hold_open_ms = unsigned(std::clamp<NSInteger>(holdField.integerValue, 0, 1000)); holdField.stringValue = ns(std::to_string(s.hold_open_ms));
     s.timeout_ms = unsigned(std::clamp<NSInteger>(timeoutField.integerValue, 100, 10000)); timeoutField.stringValue = ns(std::to_string(s.timeout_ms));
     s.priority = utf8(priorityPopup.selectedItem.representedObject); s.differential = [updatePopup.selectedItem.representedObject isEqual:@"diff"];
-    s.pair = [encodingPopup.selectedItem.representedObject isEqual:@"pair"]; s.auto_reconnect = autoReconnectButton.state == NSControlStateValueOn;
+    s.pair = [encodingPopup.selectedItem.representedObject isEqual:@"pair"];
     return s;
 }
 - (void)saveSettings {
@@ -349,7 +347,7 @@ NSView *form_row(NSString *title, NSView *control) {
     [d setObject:ns(s.port) forKey:@"port"]; [d setObject:ns(s.source) forKey:@"source"]; [d setObject:imagePath ? imagePath : @"" forKey:@"image"];
     [d setInteger:s.fps forKey:@"fps"]; [d setInteger:s.hold_open_ms forKey:@"hold"]; [d setInteger:s.timeout_ms forKey:@"timeout"];
     [d setObject:ns(s.priority) forKey:@"priority"]; [d setObject:s.differential ? @"diff" : @"full" forKey:@"update"];
-    [d setObject:s.pair ? @"pair" : @"raw" forKey:@"encoding"]; [d setBool:s.auto_reconnect forKey:@"reconnect"]; [d setInteger:pageField.integerValue forKey:@"page"];
+    [d setObject:s.pair ? @"pair" : @"raw" forKey:@"encoding"]; [d setInteger:pageField.integerValue forKey:@"page"];
     if (valid_page(downloadPageField.stringValue)) [d setInteger:downloadPageField.integerValue forKey:@"downloadPage"];
     [d setObject:downloadFolder ? downloadFolder : @"" forKey:@"downloadFolder"];
 }
@@ -515,6 +513,12 @@ NSView *form_row(NSString *title, NSView *control) {
         s.paused = s.state == "paused";
         s.busy = s.streaming || s.state == "connecting" || s.state == "starting" || s.state == "downloading";
         s.message = "離線介面狀態示意";
+        if(s.state=="guard"){
+            s.guard_stopped=true;s.reply_errors=1;
+            // A long form, so the snapshot also checks that it wraps or fits.
+            s.guard_reason="裝置回覆異常，維持停送。手動重連未成功：裝置識別與原裝置不同，未開啟序列埠。"
+                "請確認原裝置後手動按「連線」。若要改用其他裝置，請重新啟動 App";
+        }
         s.download_progress = s.state == "downloading" ? 0.42 : (s.state == "downloaded" ? 1 : 0);
         s.download_bytes = std::size_t(s.download_progress * 25600);
         if (s.state == "downloaded") { s.download_preview = localPreview; s.download_directory = "下載資料夾 / MSU2_page3826-3925"; }
@@ -530,9 +534,10 @@ NSView *form_row(NSString *title, NSView *control) {
     else if (s.paused) state = @"已暫停";
     else if (s.streaming) state = @"串流中";
     else if (s.connected) state = @"已連線";
+    if (s.guard_stopped) state = @"保護停送";
     if (pendingOperation) state = pendingOperation;
-    statusLabel.stringValue = [NSString stringWithFormat:@"%@ · %@%@", state, ns(s.message), s.firmware_banner >= 0 ? [NSString stringWithFormat:@" · 韌體識別 %d", s.firmware_banner] : @""];
-    statusLabel.textColor = s.state == "error" ? NSColor.systemRedColor : (s.connected ? NSColor.systemBlueColor : NSColor.secondaryLabelColor);
+    statusLabel.stringValue = [NSString stringWithFormat:@"%@ · %@%@", state, ns(s.guard_stopped ? s.guard_reason : s.message), s.firmware_banner >= 0 ? [NSString stringWithFormat:@" · 韌體識別 %d", s.firmware_banner] : @""];
+    statusLabel.textColor = (s.guard_stopped || s.state == "error") ? NSColor.systemRedColor : (s.connected ? NSColor.systemBlueColor : NSColor.secondaryLabelColor);
     const BOOL idle = !s.busy && !s.streaming && !pendingOperation;
     const BOOL sourceReady = smokeMode || (utf8(sourcePopup.selectedItem.representedObject) == "desktop" ? msu2app::capture_permission() : (utf8(sourcePopup.selectedItem.representedObject) == "image" ? sourceImageValid && !previewBusy : YES));
     connectButton.enabled = !s.connected && idle && utf8(devicePopup.selectedItem.representedObject).size() > 0;
@@ -560,7 +565,7 @@ NSView *form_row(NSString *title, NSView *control) {
     if (downloadActive && !s.busy) downloadActive = NO;
     rateMetric.stringValue = [NSString stringWithFormat:@"來源取得  %.1f FPS  /  主機更新  %.1f 次/秒\nLCD 實際更新率：未量測", s.capture_fps, s.host_fps];
     framesMetric.stringValue = [NSString stringWithFormat:@"傳送  %llu  /  未變更  %llu\n等待影格取代  %llu  /  來源丟幀  %llu", (unsigned long long)s.sent, (unsigned long long)s.unchanged, (unsigned long long)s.queue_dropped, (unsigned long long)s.capture_dropped];
-    errorsMetric.stringValue = [NSString stringWithFormat:@"ACK 逾時  %llu  /  握手失敗  %llu\n傳輸錯誤  %llu  /  重連  %llu", (unsigned long long)s.ack_timeouts, (unsigned long long)s.handshake_failures, (unsigned long long)s.transport_errors, (unsigned long long)s.reconnects];
+    errorsMetric.stringValue = [NSString stringWithFormat:@"ACK 逾時  %llu  /  握手失敗  %llu\n回覆異常  %llu  /  傳輸錯誤  %llu  /  重連  %llu", (unsigned long long)s.ack_timeouts, (unsigned long long)s.handshake_failures, (unsigned long long)s.reply_errors, (unsigned long long)s.transport_errors, (unsigned long long)s.reconnects];
     latencyMetric.stringValue = [NSString stringWithFormat:@"ACK  %.1f ms\n寫入  %.1f ms", s.ack_ms, s.write_ms];
     if (!s.preview.rgb.empty() && (s.streaming || s.busy)) { [previewView setPreview:s.preview]; previewHint.stringValue = [NSString stringWithFormat:@"目前來源預覽 · 區域 %@ · 優先 %@", ns(s.region), ns(s.active_layout)]; }
     [previewView updateBorder]; [flashPreview updateBorder]; [downloadPreview updateBorder];

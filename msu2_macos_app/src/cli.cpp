@@ -19,7 +19,7 @@ int main(int argc,char** argv){
               "--source desktop|image|moving|bars|gradient|checker|solid|noise (default moving)\n"
               "--input FILE --fps 1..60 --priority off|bands4|center3|halves2\n"
               "--duration SECONDS (stream, 0 means until Ctrl-C) --log-root DIR\n"
-              "--hold-open-ms 0..60000 --timeout-ms 1..60000 --full --raw --reconnect\n"
+              "--hold-open-ms 0..60000 --timeout-ms 1..60000 --full --raw --reconnect (legacy, cannot override guard stops)\n"
               "Flash writes are available in the app after image/range confirmation.\n";return 0;
         }
         const std::string action=argv[1];if(action=="devices"){
@@ -37,6 +37,7 @@ int main(int argc,char** argv){
         if(options.count("--fps"))s.fps=number(options["--fps"],1,60);if(options.count("--priority"))s.priority=options["--priority"];
         if(options.count("--hold-open-ms"))s.hold_open_ms=number(options["--hold-open-ms"],0,60000);if(options.count("--timeout-ms"))s.timeout_ms=number(options["--timeout-ms"],1,60000);
         s.differential=!options.count("--full");s.pair=!options.count("--raw");s.auto_reconnect=options.count("--reconnect");
+        if(s.auto_reconnect)std::cerr<<"回覆或傳輸異常將停止，--reconnect 不會自動重開。\n";
         const unsigned duration=options.count("--duration")?number(options["--duration"],0,86400):0;
         if(action!="stream"&&options.count("--duration"))throw std::invalid_argument("--duration requires stream");
         unsigned page=0;
@@ -54,7 +55,7 @@ int main(int argc,char** argv){
             if(state.streaming&&!stream_started){started=std::chrono::steady_clock::now();stream_started=true;}
             if((interrupted||(duration&&stream_started&&std::chrono::steady_clock::now()-started>=std::chrono::seconds(duration)))&&!issued_stop){app.stop();issued_stop=true;}
             std::this_thread::sleep_for(std::chrono::milliseconds(20));}
-        auto st=app.snapshot();std::cout<<"sent="<<st.sent<<" unchanged="<<st.unchanged<<" dropped="<<st.dropped<<" bytes="<<st.bytes<<" host_fps="<<st.host_fps<<" handshake_failures="<<st.handshake_failures<<" ack_timeouts="<<st.ack_timeouts<<" transport_errors="<<st.transport_errors<<" reconnects="<<st.reconnects<<"\nlogs="<<st.log_directory<<'\n';
+        auto st=app.snapshot();std::cout<<"sent="<<st.sent<<" unchanged="<<st.unchanged<<" dropped="<<st.dropped<<" bytes="<<st.bytes<<" host_fps="<<st.host_fps<<" handshake_failures="<<st.handshake_failures<<" ack_timeouts="<<st.ack_timeouts<<" reply_errors="<<st.reply_errors<<" transport_errors="<<st.transport_errors<<" reconnects="<<st.reconnects<<"\nlogs="<<st.log_directory<<'\n';
         if(action=="download")std::cout<<"downloaded_bytes="<<st.download_bytes<<"\noutput="<<st.download_directory<<'\n';
         const bool ok=st.state!="error"&&st.connected&&(action!="download"||st.download_generation>0);app.disconnect();return interrupted?130:(ok?0:1);
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 2;}

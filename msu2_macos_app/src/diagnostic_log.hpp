@@ -45,9 +45,8 @@ namespace msu2app {
 //                          frame_us runs from processing start to completion, excluding an
 //                          idle-renewal handshake; ack/write/bytes cover completed patches only
 //   renewal  idle          begin: idle_ms; ok: handshake_us, version; failed: handshake_us
-//   reconnect attempt      attempt (1..3), delay_ms (begin only);
-//                          result = begin|ok|failed|aborted
-//   error    ack_timeout|transport_error   classification as counted in Snapshot
+//   connect  handshake     begin: manual guard recovery (0/1)
+//   error    ack_timeout|reply_error|transport_error   classification as counted in Snapshot
 // "captured" is the steady_clock time when Source::get returned. For desktop
 // capture that is a copy of the latest ScreenCaptureKit frame, not its PTS or
 // arrival time, and an idle display can return the same image repeatedly; so

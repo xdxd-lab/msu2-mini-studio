@@ -29,7 +29,8 @@ msu2app::Dependencies dependencies(std::shared_ptr<Shared> shared){
     msu2app::Dependencies d;
     d.lease=[shared](const std::string&)->std::shared_ptr<void>{++shared->leases;return std::shared_ptr<void>(new int(1),[shared](void* p){--shared->leases;delete static_cast<int*>(p);});};
     d.transport=[shared](const std::string&)->std::unique_ptr<msu2::Transport>{if(shared->fail_open)throw std::runtime_error("simulated open failure");return std::make_unique<Fake>(shared);};
-    d.source=[](const msu2app::Settings&,unsigned id){return msu2::make_pattern("moving",id);};return d;
+    d.source=[](const msu2app::Settings&,unsigned id){return msu2::make_pattern("moving",id);};
+    d.device_identity=[](const std::string&){return "offline-controller-test-device";};return d;
 }
 template<class F>void wait_until(F predicate){auto deadline=std::chrono::steady_clock::now()+5s;while(!predicate()){if(std::chrono::steady_clock::now()>deadline)throw std::runtime_error("test wait timed out");std::this_thread::sleep_for(5ms);}}
 int main(int argc,char** argv){
@@ -44,7 +45,7 @@ int main(int argc,char** argv){
         app.pause(false);wait_until([&]{return app.snapshot().sent>sent;});app.stop();wait_until([&]{return !app.snapshot().busy;});assert(app.snapshot().connected);
         settings.priority="center3";app.start_stream(settings);wait_until([&]{return app.snapshot().sent>=4;});app.stop();wait_until([&]{return !app.snapshot().busy;});
         s->fail_ack=true;app.send_image(settings);wait_until([&]{return !app.snapshot().busy;});assert(app.snapshot().ack_timeouts==1);assert(!app.snapshot().connected);assert(s->leases==0);
-        s->fail_ack=false;app.connect(settings);wait_until([&]{return !app.snapshot().busy;});assert(app.snapshot().connected);
+        s->fail_ack=false;app.connect(settings);wait_until([&]{return !app.snapshot().busy;});assert(app.snapshot().connected);assert(!app.snapshot().guard_stopped);
         app.disconnect();wait_until([&]{return !app.snapshot().connected;});assert(s->leases==0);
     }
     {

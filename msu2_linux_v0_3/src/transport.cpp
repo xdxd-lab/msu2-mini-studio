@@ -150,7 +150,7 @@ speed_t baud_constant(unsigned baud) {
 
 // Return revents (including HUP/ERR) so reads can drain already received bytes
 // before reporting disconnection. The caller handles the actual I/O outcome.
-short await_fd(int fd, short events, Clock::time_point deadline) {
+short await_fd(int fd, short events, Clock::time_point deadline, bool probe = false) {
     for (;;) {
         pollfd descriptor{fd, events, 0};
         const int timeout = static_cast<int>(std::min<long long>(remaining_ms(deadline), INT_MAX));
@@ -164,7 +164,8 @@ short await_fd(int fd, short events, Clock::time_point deadline) {
             if (Clock::now() >= deadline) return 0;
             continue; // A timeout longer than INT_MAX ms is handled in chunks.
         }
-        if (errno != EINTR) posix_error("serial poll");
+        // An interrupted guard probe is not evidence of an empty queue.
+        if (probe || errno != EINTR) posix_error("serial poll");
         if (Clock::now() >= deadline) return 0;
     }
 }
@@ -331,7 +332,7 @@ std::size_t SerialTransport::read(std::uint8_t* dst, std::size_t capacity, Milli
     return finish_io(impl_->handle, ov, deadline, "serial read").bytes;
 #else
     for (;;) {
-        const short events = await_fd(impl_->fd, POLLIN, deadline);
+        const short events = await_fd(impl_->fd, POLLIN, deadline, timeout.count() == 0);
         if (events == 0) return 0;
         const auto size = std::min<std::size_t>(capacity, static_cast<std::size_t>(SSIZE_MAX));
         const ssize_t received = ::read(impl_->fd, dst, size);
@@ -339,7 +340,7 @@ std::size_t SerialTransport::read(std::uint8_t* dst, std::size_t capacity, Milli
         if (received == 0)
             throw std::runtime_error("serial read: device disconnected (EOF): " + impl_->port);
         const int error = errno;
-        if (error != EAGAIN && error != EWOULDBLOCK && error != EINTR)
+        if (error != EAGAIN && error != EWOULDBLOCK && (error != EINTR || timeout.count() == 0))
             posix_error("serial read " + impl_->port, error);
         if (events & (POLLHUP | POLLERR))
             throw std::runtime_error("serial read: device disconnected or I/O error: " + impl_->port);

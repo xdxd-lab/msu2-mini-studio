@@ -2,10 +2,14 @@
 #include "msu2/protocol.hpp"
 #include "msu2/trace.hpp"
 #include "msu2/transport.hpp"
+#include <stdexcept>
 #include <string>
 #include <thread>
 namespace msu2 {
+// Orientation only. Window replies are always exact.
 enum class AckMode { prefix, echo };
+struct ReplyTimeout : std::runtime_error {using std::runtime_error::runtime_error;};
+struct UnexpectedReply : std::runtime_error {using std::runtime_error::runtime_error;};
 struct SessionOptions {
     Milliseconds handshake_timeout{5000};
     Milliseconds io_timeout{2000};
@@ -38,7 +42,13 @@ public:
 private:
     void require_owner() const;
     void wait_pattern(const std::vector<std::uint8_t>& pattern, Milliseconds timeout, const char* stage);
+    enum class Reply { banner, echo, window };
+    int wait_control(Reply, std::chrono::steady_clock::time_point deadline, const char* stage);
+    void check_input(const char* stage);
+    void trace_guard(const char* stage,const char* result,const std::uint8_t*,std::size_t) const;
+    std::string rx_evidence(const char* stage,const std::uint8_t*,std::size_t) const;
     void await_lcd(const Command& cmd, const char* stage);
+    void drain_orientation_tail(const char* stage);
     TraceEvent trace_event(const char* kind, const char* stage, const char* result) const;
     void trace_tx(const char* stage, std::size_t length, std::int64_t write_us,
                   std::size_t offset=0, std::size_t index=0) const;
