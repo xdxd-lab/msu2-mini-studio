@@ -410,8 +410,17 @@ void test_write_split(const std::string& root){
         auto moving=s;moving.source="moving";moving.priority="center3";
         app.start_stream(moving);wait_until([&]{return app.snapshot().sent>=6;});app.stop();wait_idle(app);
         check(!app.snapshot().guard_stopped&&shared->opens==1,"write split test must stay on one healthy connection");
+        const auto before=shared->windows.load();
+        {
+            auto other=still;other.write_split=split==msu2::WriteSplit::spread?msu2::WriteSplit::fixed:msu2::WriteSplit::spread;
+            app.send_image(other);wait_idle(app);
+            check(shared->opens==2&&shared->windows==before+1,"another write split must open a new session");
+            std::lock_guard<std::mutex> lock(shared->mutex);
+            check(shared->payload_lengths.back().front()==(other.write_split==msu2::WriteSplit::spread?54u:60u),"the new session must use the other write split");
+            shared->payload_lengths.pop_back();shared->window_packets.pop_back();
+        }
         std::lock_guard<std::mutex> lock(shared->mutex);
-        check(shared->payload_lengths.size()==shared->windows&&shared->payload_lengths.size()>=10,"every window must have a payload");
+        check(shared->payload_lengths.size()==before&&shared->payload_lengths.size()>=10,"every window must have a payload");
         std::size_t partial=0;
         for(std::size_t i=0;i<shared->payload_lengths.size();++i){
             const auto& writes=shared->payload_lengths[i];std::size_t total=0;for(const auto n:writes)total+=n;
