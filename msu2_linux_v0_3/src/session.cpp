@@ -256,12 +256,13 @@ int Session::wait_control(Reply expected,Clock::time_point deadline,const char* 
         record_rx_class(*options_.trace,e,rx,ok);
     };
     std::array<std::uint8_t,512> buf;
-    while(Clock::now()<deadline) {
+    const auto have_banner=[&]{return expected==Reply::banner && version>=0 && !used;};
+    while(Clock::now()<deadline || have_banner()) {
         if(expected==Reply::banner && options_.handshake_cancelled && options_.handshake_cancelled()) {
             report("cancelled",false);
             throw HandshakeCancelled("handshake cancelled before sending");
         }
-        const bool seen=expected==Reply::banner && version>=0 && !used;
+        const bool seen=have_banner();
         const bool polled=seen && (fresh || Clock::now()>=send_by);
         auto slice=std::min(remaining(seen?send_by:deadline),Milliseconds(50));
         if(expected==Reply::banner && !quiet) slice=std::min(slice,handshake_quiet);
@@ -269,12 +270,14 @@ int Session::wait_control(Reply expected,Clock::time_point deadline,const char* 
         const bool late=Clock::now()>=deadline;
         if(n>buf.size()) throw std::runtime_error("transport returned an invalid byte count");
         if(n && options_.trace) rx.add(buf.data(),n);
-        if(late) {
+        if(polled && !n) {handshake_timing_.fresh=fresh;report("ok",true);return version;}
+        // After a complete broadcast in time, one read may return late. What it
+        // brought is still parsed, and the next read only polls.
+        if(late && (polled || !seen)) {
             if(n) trace_guard(stage,"late",buf.data(),n);
             report(n?"late":"timeout",false);
             throw ReplyTimeout("response timeout: control reply deadline"+(n?rx_evidence(stage,buf.data(),n):used?rx_evidence(stage,packet.data(),used):std::string{}));
         }
-        if(polled && !n) {handshake_timing_.fresh=fresh;report("ok",true);return version;}
         const bool after_quiet=quiet;
         if(n) {last_byte=Clock::now();quiet=false;}
         else quiet=last_byte+handshake_quiet<=Clock::now();
@@ -295,7 +298,7 @@ int Session::wait_control(Reply expected,Clock::time_point deadline,const char* 
             used=0;
             if(banner) {
                 if(expected==Reply::echo) {++handshake_timing_.banners_during_echo;continue;}
-                if(version<0) send_by=std::min(Clock::now()+handshake_fresh_wait,deadline-handshake_quiet);
+                if(version<0) send_by=std::min(Clock::now()+handshake_fresh_wait,deadline);
                 version=(packet[4]-'0')*10+packet[5]-'0';fresh=packet_fresh;
                 ++handshake_timing_.banners_before;continue;
             }

@@ -33,8 +33,8 @@ std::vector<std::uint8_t> plan_payload_writes(std::size_t payload_bytes);
 // its first byte. Queued ones arrived within 0.11 ms of opening.
 inline constexpr Milliseconds handshake_quiet{20};
 // Longest wait for a new broadcast after the first complete one. Then the
-// handshake is sent anyway, as older versions did at once. It is cut short to
-// leave handshake_quiet before the handshake_timeout deadline.
+// handshake is sent anyway, as older versions did at once. handshake_timeout
+// also ends this wait.
 inline constexpr Milliseconds handshake_fresh_wait{300};
 // The last handshake() call, also valid after it failed. For logs only.
 struct HandshakeTiming {

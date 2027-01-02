@@ -391,12 +391,12 @@ void session_tests() {
 }
 
 // A device on a real clock: bytes become readable at their time after the
-// first read. Times differ by 25 ms or more where a test depends on their order.
+// first read. lag makes every read that finds nothing return that much later.
 struct TimedDevice final: msu2::Transport {
     using Ms=std::chrono::duration<double,std::milli>;
     std::deque<std::pair<double,Bytes>> script;              // ms after the first read
     std::function<void(TimedDevice&,double)> on_handshake;   // ms at the write
-    double unplug_at=-1;
+    double unplug_at=-1, lag=0;
     std::vector<double> sent; Bytes output; bool started=false; Clock::time_point start;
     double now() {if(!started){started=true;start=Clock::now();}return Ms(Clock::now()-start).count();}
     void at(double ms,Bytes b) {script.emplace_back(ms,std::move(b));}
@@ -408,7 +408,7 @@ struct TimedDevice final: msu2::Transport {
                 auto b=script.front().second; script.pop_front();
                 check(b.size()<=capacity,"scripted read fits"); std::copy(b.begin(),b.end(),dst); return b.size();
             }
-            if(t>=end) return 0;
+            if(t>=end+(timeout.count()?lag:0)) return 0;
             std::this_thread::sleep_for(std::chrono::microseconds(300));
         }
     }
@@ -481,7 +481,19 @@ void handshake_timing_tests() {
     {
         // handshake_timeout also ends the wait for a new broadcast, by sending.
         TimedDevice d; d.on_handshake=replies; d.at(0,hello);
-        const auto r=run_handshake(d,150); check(r.ok && !r.timing.fresh,"a short timeout still sends after a broadcast "+r.error); between(d,120,150,"before the deadline");
+        const auto r=run_handshake(d,150); check(r.ok && !r.timing.fresh,"a short timeout still sends after a broadcast "+r.error); between(d,145,300,"at the deadline");
+        for(const int timeout:{21,30,150}) {
+            TimedDevice l; l.on_handshake=replies; l.at(0,hello); l.lag=60;
+            const auto p=run_handshake(l,timeout); check(p.ok && !p.timing.fresh,"reads returning past the deadline do not lose the broadcast "+p.error); between(l,0,500,"one late read");
+        }
+        TimedDevice m; m.on_handshake=replies; m.at(0,hello); m.at(170,hello); m.lag=60;
+        const auto p=run_handshake(m,150); check(p.ok && p.timing.banners_before==2,"a late read may bring the next broadcast "+p.error);
+        TimedDevice n; n.at(0,hello); n.at(170,{0,'M'}); n.lag=60;
+        const auto h=run_handshake(n,150); check(h.timeout && n.sent.empty() && h.took<600,"a late half broadcast still ends the wait "+h.error);
+        TimedDevice g; g.at(170,hello); g.lag=60;
+        const auto x=run_handshake(g,150); check(x.timeout && g.sent.empty(),"a first broadcast after the deadline is too late "+x.error);
+        TimedDevice f; f.at(0,hello); f.at(170,{2,3,7,0,0,0}); f.lag=60;
+        const auto w=run_handshake(f,150); check(w.unexpected && f.sent.empty(),"a late wrong reply is still rejected "+w.error);
         TimedDevice e; e.on_handshake=replies; e.at(250,hello);
         const auto q=run_handshake(e,300); check(q.ok && q.timing.fresh,"a broadcast near the deadline connects "+q.error); between(e,250,300,"before the later deadline");
     }
