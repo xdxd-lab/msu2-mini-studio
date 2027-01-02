@@ -33,7 +33,7 @@ namespace msu2app {
 //                          detail = source, encoding, priority, hold_open_ms, auto_reconnect, csv
 //                          chunk_bytes is the write length only when write_split is fixed
 //   session  meta          result write_split; detail = spread (planned 6..60 B writes) or fixed
-//   connect  open          begin: reconnect(0/1); ok: reconnect, banner version; failed: reconnect
+//   connect  open          begin: reconnect(0/1); ok: reconnect, banner version; failed|cancelled: reconnect
 //   connect  close         session released
 //   capture  source        capture_us (Source::get duration), slots_missed_now,
 //                          slots_missed_total, queue_replaced_total
@@ -46,7 +46,7 @@ namespace msu2app {
 //   frame    done          frame_us, ack_us, write_us, bytes, patches; result = outcome.
 //                          frame_us runs from processing start to completion, excluding an
 //                          idle-renewal handshake; ack/write/bytes cover completed patches only
-//   renewal  idle          begin: idle_ms; ok: handshake_us, version; failed: handshake_us
+//   renewal  idle          begin: idle_ms; ok: handshake_us, version; failed|cancelled: handshake_us
 //   connect  handshake     begin: manual guard recovery (0/1)
 //   error    ack_timeout|reply_error|transport_error   classification as counted in Snapshot
 // "captured" is the steady_clock time when Source::get returned. For desktop

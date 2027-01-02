@@ -2,6 +2,7 @@
 #include "msu2/protocol.hpp"
 #include "msu2/trace.hpp"
 #include "msu2/transport.hpp"
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -10,6 +11,8 @@ namespace msu2 {
 enum class AckMode { prefix, echo };
 struct ReplyTimeout : std::runtime_error {using std::runtime_error::runtime_error;};
 struct UnexpectedReply : std::runtime_error {using std::runtime_error::runtime_error;};
+// Raised only while waiting for the version broadcast: nothing was sent.
+struct HandshakeCancelled : std::runtime_error {using std::runtime_error::runtime_error;};
 // How a display payload is divided into write calls. The bytes and their order
 // are the same in both modes.
 //   fixed   every write is write_chunk bytes, the last one may be shorter
@@ -22,8 +25,30 @@ enum class WriteSplit { fixed, spread };
 // lowers the chance that the host driver ends a transfer on such a multiple;
 // the driver decides how writes are merged.
 std::vector<std::uint8_t> plan_payload_writes(std::size_t payload_bytes);
+// An unconnected device broadcasts its version about every 100 ms (95.7..120.1
+// ms over 1344 recorded gaps). It appears to drop the handshake echo if a
+// broadcast is still being sent, so the handshake is sent right after a new
+// broadcast, never because of one that was already queued.
+// A broadcast is new when the input was seen empty for handshake_quiet before
+// its first byte. Queued ones arrived within 0.11 ms of opening.
+inline constexpr Milliseconds handshake_quiet{20};
+// Longest wait for a new broadcast after the first complete one. Then the
+// handshake is sent anyway, as older versions did at once. handshake_timeout
+// also ends this wait.
+inline constexpr Milliseconds handshake_fresh_wait{300};
+// The last handshake() call, also valid after it failed. For logs only.
+struct HandshakeTiming {
+    bool sent=false;
+    bool fresh=false;              // sent after a new broadcast, not after the longest wait
+    unsigned banners_before=0;     // complete broadcasts read before sending
+    unsigned banners_during_echo=0;// complete broadcasts read between sending and the echo
+    std::int64_t wait_us=0;        // from the start until sending, or until the failure
+    std::int64_t echo_us=-1;       // from sending until the echo, or until the failure
+};
 struct SessionOptions {
-    Milliseconds handshake_timeout{5000};
+    Milliseconds handshake_timeout{5000}; // for the version broadcast
+    // Checked at least every 50 ms until the handshake is sent, not after that.
+    std::function<bool()> handshake_cancelled;
     Milliseconds io_timeout{2000};
     std::size_t write_chunk=3840; // Core default; must be a multiple of 6. Used by WriteSplit::fixed.
     WriteSplit write_split=WriteSplit::fixed; // The macOS App selects spread.
@@ -45,7 +70,9 @@ struct TransferStats {
 class Session {
 public:
     explicit Session(Transport&, SessionOptions = {});
-    int handshake(); // wait for 00 MSN + two ASCII digits, then exact MSNCN echo
+    // Wait for a new 00 MSN + two ASCII digits, send MSNCN once, then require its exact echo.
+    int handshake();
+    const HandshakeTiming& handshake_timing() const { return handshake_timing_; }
     void set_orientation(unsigned value);
     TransferStats send(const EncodedFrame& frame);
     const std::vector<std::uint8_t>& last_response() const { return last_response_; }
@@ -70,6 +97,7 @@ private:
     SessionOptions options_;
     std::thread::id owner_;
     bool connected_=false;
+    HandshakeTiming handshake_timing_;
     std::vector<std::uint8_t> last_response_;
     std::int64_t trace_frame_=-1;
     int trace_patch_=-1;
