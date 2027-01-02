@@ -12,6 +12,8 @@
 | 零長封包假說與切段設計 | [韌體與驅動複核、模型限制、切段設計及實機提案](MSU2_MINI_ZLP_REVIEW_20270101_zh-TW.md) |
 | 切段寫入實機驗證 | [結果、握手失敗分析與補做比對](MSU2_MINI_SPLIT_HW_RESULTS_20270101_zh-TW.md)、[事前計畫](MSU2_MINI_SPLIT_HW_PLAN_20270101_zh-TW.md) |
 | 避開版本廣播的握手 | [設計、離線結果與實機提案](MSU2_MINI_HANDSHAKE_20270102_zh-TW.md) |
+| 新握手與新切段實機測試 | [結果](MSU2_MINI_HW5_RESULTS_20270102_zh-TW.md)、[事前計畫](MSU2_MINI_HW5_PLAN_20270102_zh-TW.md) |
+| 素材還原流程 | [驗證方案（提案）](MSU2_MINI_FLASH_RESTORE_PROPOSAL_20270102_zh-TW.md) |
 | Pair 開窗逾時實機測試 | [2027-01-01 測試計畫](MSU2_MINI_PAIR_ACK_TEST_PLAN_20270101_zh-TW.md)、[第二批計畫](MSU2_MINI_PAIR_ACK_TEST_PLAN2_20270101_zh-TW.md)、[第三批計畫](MSU2_MINI_PAIR_ACK_TEST_PLAN3_20270101_zh-TW.md)、[實機結果](MSU2_MINI_PAIR_ACK_RESULTS_20270101_zh-TW.md) |
 | 原始證據位置與公開界線 | [證據索引](EVIDENCE_INDEX_zh-TW.md) |
 | 量測口徑與實作經驗 | [經驗整理](LESSONS_zh-TW.md) |
