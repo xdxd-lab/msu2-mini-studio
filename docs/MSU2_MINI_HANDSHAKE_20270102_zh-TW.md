@@ -71,4 +71,4 @@ App 與 Linux CLI 改為等到**新的**版本廣播後才送握手。本文是�
 
 本機 `results/handshake-impl-20270102/`，不隨 Git 推送：`timing.py`（51 次開埠時序）、`export.py` 與 `replay.cpp`（廣播重播）、`mut.sh`（改壞測試）、`final.sh`（完整套件）。
 
-未驗：實機握手、韌體是否確實丟棄回送、裝置在新廣播後是否忙碌、Linux 主機與 LCD。
+未驗（本文寫成時的實機握手已另行測試）：韌體是否確實丟棄回送、裝置在新廣播後是否忙碌、完整 App 的握手（含閒置重新驗證）、Linux 主機與 LCD。
