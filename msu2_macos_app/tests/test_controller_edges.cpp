@@ -65,6 +65,7 @@ struct Shared {
     std::atomic<unsigned> full_windows{0};
     std::string identity="fake-device";
     std::vector<std::string> identity_script;
+    std::atomic<bool> silent_open{false}, collide_handshake{false}; // no broadcast after opening; a broadcast instead of the echo
     std::atomic<bool> allow_idle_banner{false}, idle_read_started{false};
     std::atomic<unsigned> source_fail_at{1000000};
     std::atomic<unsigned> source_calls{0}, source_delay_ms{0};
@@ -116,6 +117,7 @@ struct Fake final:msu2::Transport {
     explicit Fake(std::shared_ptr<Shared> s):shared(std::move(s)),instance(++shared->opens) {
         if(instance>1&&shared->destroyed_transports.load()!=instance-1)throw std::runtime_error("old fake transport was not destroyed before recovery open");
         if(shared->leases.load()!=1)++shared->overlapping_leases;
+        if(shared->silent_open)incoming.clear();
         if(instance>1&&shared->hold_reopen)gate(shared->hold_reopen);
         if(instance>1&&(shared->late_ack_mode.load()&1u))incoming.insert(incoming.begin(),{2,3});
     }
@@ -195,6 +197,7 @@ struct Fake final:msu2::Transport {
         if(count==6&&std::equal(bytes,bytes+count,msu2::handshake_command.begin())){
             payload_expected=false;
             ++shared->handshake_writes;
+            if(shared->collide_handshake){const msu2::Command banner{0,'M','S','N','0','1'};reply(banner.data());return;}
             if(instance==1&&shared->fail_first_handshake)return;
             if(instance>1){shared->recovery_handshake_seen=true;gate(shared->hold_handshake);
                 const msu2::Command late{2,3,7,0,0,0};
@@ -883,6 +886,66 @@ void test_idle_renewal(const std::string& root){
         check(shared->write_calls==writes&&shared->protocol_before_idle_banner==0,"idle banner failure must not issue any probe or display command");
     }
 }
+// Stop or disconnect while waiting for the device broadcast, before anything is sent.
+void test_handshake_wait(const std::string& root){
+    const auto events=[](const msu2app::Controller& app){return read_file(std::filesystem::path(app.snapshot().log_directory)/"events.log");};
+    const auto unlatched=[](const msu2app::Controller& app,const Shared& shared){
+        const auto state=app.snapshot();
+        check(!state.guard_stopped&&!state.connected&&state.handshake_failures==0&&state.state=="disconnected"&&shared.leases==0,"stopping the wait is not a failure and releases the port");
+    };
+    for(const bool disconnect:{false,true}){
+        auto shared=std::make_shared<Shared>();shared->silent_open=true;auto s=settings();
+        msu2app::Controller app(root,dependencies(shared));app.connect(s);
+        wait_until([&]{return app.snapshot().message.find("等待裝置的新廣播")!=std::string::npos;});
+        check(app.snapshot().state=="connecting","the wait is shown as connecting");
+        std::this_thread::sleep_for(50ms);const auto begin=std::chrono::steady_clock::now();
+        if(disconnect)app.disconnect();else app.stop();
+        wait_until([&]{return !app.snapshot().busy&&shared->leases==0;},2s);
+        check(std::chrono::steady_clock::now()-begin<1s,"stopping the wait takes effect promptly");
+        wait_until([&]{return app.snapshot().state=="disconnected";});unlatched(app,*shared);
+        check(shared->write_calls==0&&events(app).find("未送出握手")!=std::string::npos,"nothing was sent");
+        shared->silent_open=false;wait_until([&]{app.connect(s);return app.snapshot().busy||app.snapshot().connected;});wait_idle(app);
+        check(app.snapshot().connected&&shared->opens==2&&shared->handshake_writes==1,"a later connect works without a guard");
+        check(events(app).find("等不到新廣播")!=std::string::npos,"a queued broadcast alone is logged as such");
+    }
+    {
+        // Every job opens the connection the same way.
+        const auto folder=std::filesystem::path(root)/("wait-"+std::to_string(::getpid()));std::filesystem::create_directories(folder);
+        for(int kind=0;kind<3;++kind){
+            auto shared=std::make_shared<Shared>();shared->silent_open=true;auto s=settings();
+            msu2app::Controller app(root,dependencies(shared));
+            if(kind==0)app.send_image(s);else if(kind==1)app.start_stream(s);else app.download_image(s,0,folder.string());
+            wait_until([&]{return app.snapshot().message.find("等待裝置的新廣播")!=std::string::npos;});
+            app.stop();wait_idle(app,2s);unlatched(app,*shared);check(shared->write_calls==0,"a stopped job sends nothing");
+        }
+    }
+    {
+        // A cancelled manual recovery stays latched with its first reason.
+        auto shared=std::make_shared<Shared>();shared->fail_windows=1;auto s=settings();
+        msu2app::Controller app(root,dependencies(shared));app.send_image(s);wait_idle(app);check_latched(app,*shared,1);
+        shared->silent_open=true;const auto writes=shared->write_calls.load();app.connect(s);
+        wait_until([&]{return app.snapshot().message.find("等待裝置的新廣播")!=std::string::npos;});
+        app.stop();wait_idle(app,2s);check_latched(app,*shared,2);
+        check(shared->write_calls==writes&&app.snapshot().handshake_failures==0&&app.snapshot().guard_reason.find("ACK 逾時")==0,"the first reason is kept");
+        shared->silent_open=false;connect_manually(app,s);
+    }
+    {
+        // Idle renewal inside a stream.
+        auto shared=std::make_shared<Shared>();auto s=settings();msu2app::Controller app(root,dependencies(shared));
+        app.start_stream(s);wait_until([&]{return app.snapshot().sent>=2;});app.pause(true);std::this_thread::sleep_for(4700ms);
+        const auto writes=shared->write_calls.load();app.pause(false);wait_until([&]{return shared->idle_read_started.load();});
+        app.stop();wait_idle(app,2s);unlatched(app,*shared);check(shared->write_calls==writes,"a stopped renewal sends nothing");
+        const auto csv=read_file(std::filesystem::path(app.snapshot().log_directory)/"stream_1.csv");
+        check(csv.find("idle_renewal_failure")==std::string::npos,"a stopped renewal is not a failure row");
+    }
+    {
+        // Broadcast instead of the echo: one attempt, latched, and visible in the log.
+        auto shared=std::make_shared<Shared>();shared->collide_handshake=true;auto s=settings();s.auto_reconnect=true;
+        msu2app::Controller app(root,dependencies(shared));app.connect(s);wait_idle(app);check_latched(app,*shared,1);
+        check(shared->handshake_writes==1&&app.snapshot().handshake_failures==1,"a lost echo is not retried");
+        check(events(app).find("撞上廣播 1 筆")!=std::string::npos,"the collision is logged without diagnostics");
+    }
+}
 void test_lifecycle_stress(const std::string& root){
     for(int i=0;i<100;++i){auto shared=std::make_shared<Shared>();msu2app::Controller app(root,dependencies(shared));}
     for(int i=0;i<100;++i){
@@ -1090,6 +1153,7 @@ int main(int argc,char** argv){
         if(selected=="all"||selected=="paused-reconnect")test_paused_reconnect(root);
         if(selected=="all"||selected=="source")test_source_error(root);
         if(selected=="all"||selected=="idle")test_idle_renewal(root);
+        if(selected=="all"||selected=="handshake-wait")test_handshake_wait(root);
         if(selected=="all"||selected=="lifecycle-stress")test_lifecycle_stress(root);
         if(selected=="all"||selected=="idle-recovery")test_idle_recovery(root,true);
         if(selected=="all"||selected=="idle-no-recovery")test_idle_recovery(root,false);

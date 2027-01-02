@@ -221,17 +221,32 @@ struct Controller::Impl {
             log_locked(st.guard_reason);
         });
     }
+    // One line for each attempt, so a hardware log shows whether a broadcast
+    // fell between the handshake and its echo.
+    void log_handshake(bool ok){
+        const auto& t=session->handshake_timing();
+        const auto time=[](std::int64_t us){return std::to_string(us/1000)+"."+std::to_string(us%1000/100)+" ms";};
+        if(!t.sent){log("握手時序：未送出握手；等待 "+time(t.wait_us)+"，收到廣播 "+std::to_string(t.banners_before)+" 筆");return;}
+        log(std::string("握手時序：")+(t.fresh?"新廣播到達後送出":"等不到新廣播，依先前的廣播送出")+"；等待 "+time(t.wait_us)
+            +"，送出前廣播 "+std::to_string(t.banners_before)+" 筆；"
+            +(t.echo_us<0?"寫入未完成":(ok?"回送 ":"未成功，送出後 ")+time(t.echo_us)+"，期間撞上廣播 "+std::to_string(t.banners_during_echo)+" 筆"));
+    }
+    // Stopped while waiting for the broadcast. Nothing was sent, so this is not
+    // a failure and does not latch. The connection closes, because part of a
+    // broadcast may already have been read.
+    void handshake_cancelled(){close();log("已停止等待裝置廣播，未送出握手，已關閉連線");}
     bool renew_idle(){
         // Conservative application threshold, not a measured firmware constant.
         // No TX is sent until a valid MSN banner is observed on the same fd.
         if(!session||Clock::now()-last_activity<std::chrono::milliseconds(4500))return false;
         std::string previous;edit([&](Snapshot& st){previous=st.state;st.state="connecting";st.connected=false;});
         const auto renewal_start=Clock::now();trace("renewal","idle","begin",-1,-1,{std::int64_t(ms(renewal_start-last_activity))});
-        log("閒置後重新驗證同一連線：等待 MSN banner，再確認 MSNCN");
-        try{int version=session->handshake();last_activity=Clock::now();trace("renewal","idle","ok",-1,-1,{msu2::trace_us(last_activity-renewal_start),version});
+        log("閒置後重新驗證同一連線：等待裝置的新廣播，再確認 MSNCN");
+        try{int version=session->handshake();log_handshake(true);last_activity=Clock::now();trace("renewal","idle","ok",-1,-1,{msu2::trace_us(last_activity-renewal_start),version});
             edit([&](Snapshot& st){st.connected=true;st.firmware_banner=version;st.state=previous;++st.reconnects;});
             log("閒置會話重新驗證成功；下一張使用完整畫面");return true;
-        }catch(...){trace("renewal","idle","failed",-1,-1,{msu2::trace_us(Clock::now()-renewal_start)});edit([](Snapshot& st){++st.handshake_failures;});latch("閒置握手失敗");throw;}
+        }catch(const msu2::HandshakeCancelled&){trace("renewal","idle","cancelled",-1,-1,{msu2::trace_us(Clock::now()-renewal_start)});handshake_cancelled();return false;
+        }catch(...){trace("renewal","idle","failed",-1,-1,{msu2::trace_us(Clock::now()-renewal_start)});log_handshake(false);edit([](Snapshot& st){++st.handshake_failures;});latch("閒置握手失敗");throw;}
     }
     // recovering: manual connect while the guard is latched. It must reach the
     // same device only if that device had been verified; a failed first
@@ -263,10 +278,14 @@ struct Controller::Impl {
             throw std::runtime_error("開啟序列埠時無法確認原裝置");
         }
         msu2::SessionOptions o;o.io_timeout=msu2::Milliseconds(s.timeout_ms);o.write_chunk=s.chunk;o.write_split=s.write_split;o.trace=diag.get();o.trace_chunks=diag_chunks;
+        // A device left connected resumes its broadcast about 5.1 s after the last
+        // traffic (5116 ms recorded), just past the core default of 5 s.
+        o.handshake_timeout=msu2::Milliseconds(6000);o.handshake_cancelled=[this]{return stopped();};
         session=std::make_unique<msu2::Session>(*transport,o);
         trace("connect","handshake","begin",-1,-1,{reconnect});
+        log("等待裝置的新廣播，再送出握手（通常不到 0.2 秒，剛中斷連線時最長 6 秒）");
         try{
-            int version=session->handshake();last_activity=Clock::now();
+            int version=session->handshake();log_handshake(true);last_activity=Clock::now();
             connection=s;
             // Serialize unlock with stop/disconnect. A cancelled recovery
             // leaves the guard latched even if a valid echo just arrived.
@@ -285,7 +304,8 @@ struct Controller::Impl {
             identity=confirmed==found?found:std::string{};verified=true;
             trace("connect","open","ok",-1,-1,{reconnect,version});
             log("MSN 握手成功，banner="+std::to_string(version)+"；此回覆不是面板完成回執");
-        }catch(...){trace("connect","open","failed",-1,-1,{reconnect});edit([](Snapshot& st){++st.handshake_failures;});latch("握手失敗");throw;}
+        }catch(const msu2::HandshakeCancelled&){trace("connect","open","cancelled",-1,-1,{reconnect});handshake_cancelled();return;
+        }catch(...){trace("connect","open","failed",-1,-1,{reconnect});log_handshake(false);edit([](Snapshot& st){++st.handshake_failures;});latch("握手失敗");throw;}
         }catch(...){close();throw;}
     }
     void transfer_error(const std::exception& e,bool display=false){
@@ -418,6 +438,7 @@ struct Controller::Impl {
                         csv<<frame.id<<','<<frame.capture_ms<<",0,0,0,0,"<<gaps<<",failed,"<<msu2::priority_mode_name(msu2::parse_priority_mode(s.priority))<<",none,failed,"<<scheduler.transitions()<<",idle_renewal_failure,0,0,0,0,0,0,0,0,0\n";csv.flush();
                         throw;
                     }
+                    if(!session)break; // stopped before the handshake was sent
                     if(recovery_time){
                         // A new desktop sample may have taken long enough to
                         // require renewal before the recovery full frame.

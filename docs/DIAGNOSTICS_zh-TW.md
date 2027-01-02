@@ -19,6 +19,7 @@ Controller 正常解構後才會寫出 `log,end`。沒有結束列時視為不�
 - 記錄幀／patch 編號、矩形、bytes、時間、佇列取代與握手／ACK／寫入階段。完整契約在 [DiagnosticLog](../msu2_macos_app/src/diagnostic_log.hpp) 與 [TraceEvent](../msu2_linux_v0_3/include/msu2/trace.hpp)。
 - `rxclass` 只分類既有 read 中的 banner、MSNCN 與 `02 03`，可跨 read；分類不改 ACK 接受規則。`rxread` 最多保留一次等待的前 32 筆非空 read 時間／長度，超限另計，單筆即成功時可省略。
 - `connect/handshake/begin` 標記開埠與身分複查後的握手起點。由 `rx/handshake_banner` 的 first_byte_us 可知開始等待到首筆讀回的時間，無法據此確定廣播產生時刻。
+- `io/handshake_ready` 在送出握手前記錄等待微秒與已收到的廣播數。`fresh` 是等到新廣播，`fallback` 是等到上限仍沒有。握手與回送之間是否撞上廣播，看 `rxclass/handshake_echo` 的 banner_count。`events.log` 的「握手時序」一行有相同資訊，不需啟用診斷。`cancelled` 表示送出前已停止。
 - `io/window_precheck`、`io/window_tail`、`io/handshake_tail` 的 v0 是成功檢查殘留的微秒數。`io/orientation_tail` 記錄方向回覆餘碼的等待微秒、收到數與原缺數，`short` 表示未收齊但不影響結果。開窗不再清空輸入。`rx/window_ack/ok` 表示比對完整六碼，仍須通過尾端檢查才可傳像素。`unexpected` 是回覆不符，`late` 是返回已逾期，`timeout` 是期限內未收齊。
 - `guard` 事件僅在啟用診斷時記錄。從首個異碼或多餘碼起，晚到或殘留則從該次 read 起，最多保留六碼於 rx_hex。v0 是該次 read 從取樣起點到結尾的長度，v1 為 1 表示樣本截斷。沒有繼續讀取以蒐證。輸入可能包含舊裝置資料，分享前請遮蔽。診斷關閉時，`events.log` 的錯誤行仍會保留 stage、frame、patch、長度及最多六碼的異常 RX。診斷不從傳送端複製桌面像素、Pair 顏色或 payload。
 - 核對首筆 `fail` 的 stage、frame、patch、v0（該階段已完整寫完的 bytes）及 v1（微秒）。失敗呼叫內部分寫入量可能未知。串流 CSV 僅計完整矩形。回覆異常、ACK 逾時及其他傳輸錯誤分列 `error/reply_error`、`ack_timeout`、`transport_error`。握手失敗另計，來源排程漏取與佇列取代不算裝置錯誤。保護停送後須由使用者確認原裝置再手動連線，成功不會自動續送。

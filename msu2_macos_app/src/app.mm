@@ -536,7 +536,7 @@ NSView *form_row(NSString *title, NSView *control) {
     else if (s.connected) state = @"已連線";
     if (s.guard_stopped) state = @"保護停送";
     if (pendingOperation) state = pendingOperation;
-    statusLabel.stringValue = [NSString stringWithFormat:@"%@ · %@%@", state, ns(s.guard_stopped ? s.guard_reason : s.message), s.firmware_banner >= 0 ? [NSString stringWithFormat:@" · 韌體識別 %d", s.firmware_banner] : @""];
+    statusLabel.stringValue = [NSString stringWithFormat:@"%@ · %@%@", state, ns(s.guard_stopped && s.state != "connecting" ? s.guard_reason : s.message), s.firmware_banner >= 0 ? [NSString stringWithFormat:@" · 韌體識別 %d", s.firmware_banner] : @""];
     statusLabel.textColor = (s.guard_stopped || s.state == "error") ? NSColor.systemRedColor : (s.connected ? NSColor.systemBlueColor : NSColor.secondaryLabelColor);
     const BOOL idle = !s.busy && !s.streaming && !pendingOperation;
     const BOOL sourceReady = smokeMode || (utf8(sourcePopup.selectedItem.representedObject) == "desktop" ? msu2app::capture_permission() : (utf8(sourcePopup.selectedItem.representedObject) == "image" ? sourceImageValid && !previewBusy : YES));
@@ -545,7 +545,8 @@ NSView *form_row(NSString *title, NSView *control) {
     devicePopup.enabled = !s.connected && !s.busy;
     startButton.enabled = s.connected && idle && sourceReady; sendButton.enabled = s.connected && idle && sourceReady;
     pauseButton.enabled = s.streaming && !pendingOperation && s.state != "stopping"; pauseButton.title = s.paused ? @"繼續" : @"暫停";
-    stopButton.enabled = s.streaming && !pendingOperation && s.state != "stopping";
+    // Waiting for the device broadcast can take seconds and may be stopped.
+    stopButton.enabled = (s.streaming && !pendingOperation && s.state != "stopping") || (s.state == "connecting" && ![pendingOperation isEqual:@"停止中"] && ![pendingOperation isEqual:@"中斷連線中"]);
     flashButton.enabled = s.connected && idle && confirmedFlashImage && valid_page(pageField.stringValue);
     flashCancelButton.enabled = s.state == "flashing" && !pendingOperation;
     flashProgress.doubleValue = s.flash_progress;

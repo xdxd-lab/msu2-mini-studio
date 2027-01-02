@@ -390,6 +390,143 @@ void session_tests() {
     }
 }
 
+// A device on a real clock: bytes become readable at their time after the
+// first read. Times differ by 25 ms or more where a test depends on their order.
+struct TimedDevice final: msu2::Transport {
+    using Ms=std::chrono::duration<double,std::milli>;
+    std::deque<std::pair<double,Bytes>> script;              // ms after the first read
+    std::function<void(TimedDevice&,double)> on_handshake;   // ms at the write
+    double unplug_at=-1;
+    std::vector<double> sent; Bytes output; bool started=false; Clock::time_point start;
+    double now() {if(!started){started=true;start=Clock::now();}return Ms(Clock::now()-start).count();}
+    void at(double ms,Bytes b) {script.emplace_back(ms,std::move(b));}
+    std::size_t read(std::uint8_t* dst,std::size_t capacity,msu2::Milliseconds timeout) override {
+        for(const double end=now()+double(timeout.count());;) {
+            const auto t=now();
+            if(unplug_at>=0 && t>=unplug_at) throw std::runtime_error("device unplugged");
+            if(!script.empty() && script.front().first<=t) {
+                auto b=script.front().second; script.pop_front();
+                check(b.size()<=capacity,"scripted read fits"); std::copy(b.begin(),b.end(),dst); return b.size();
+            }
+            if(t>=end) return 0;
+            std::this_thread::sleep_for(std::chrono::microseconds(300));
+        }
+    }
+    void write_all(const std::uint8_t* src,std::size_t n,msu2::Milliseconds) override {
+        output.insert(output.end(),src,src+n); const auto t=now(); sent.push_back(t);
+        if(on_handshake) on_handshake(*this,t);
+    }
+    void discard_input() override {check(false,"the handshake never discards input");}
+};
+struct HandshakeRun {bool ok=false,timeout=false,unexpected=false,cancelled=false,connected=false; double took=0; std::string error; msu2::HandshakeTiming timing;};
+HandshakeRun run_handshake(TimedDevice& d,int timeout_ms=5000,std::function<bool()> cancelled={},int io_ms=150) {
+    msu2::SessionOptions o; o.handshake_timeout=msu2::Milliseconds(timeout_ms); o.io_timeout=msu2::Milliseconds(io_ms); o.handshake_cancelled=std::move(cancelled);
+    msu2::Session s(d,o); HandshakeRun r; const auto begin=Clock::now();
+    try {r.ok=s.handshake()==1;}
+    catch(const msu2::ReplyTimeout& e) {r.timeout=true;r.error=e.what();}
+    catch(const msu2::UnexpectedReply& e) {r.unexpected=true;r.error=e.what();}
+    catch(const msu2::HandshakeCancelled& e) {r.cancelled=true;r.error=e.what();}
+    catch(const std::exception& e) {r.error=e.what();}
+    r.took=TimedDevice::Ms(Clock::now()-begin).count(); r.timing=s.handshake_timing(); r.connected=s.connected();
+    check(r.connected==r.ok,"only a complete handshake connects");
+    check(d.sent.size()<=1 && (d.output.empty() || d.output==Bytes({0,'M','S','N','C','N'})),"the handshake is sent at most once");
+    check(r.timing.sent==(d.sent.size()==1),"the record says whether the handshake was sent");
+    return r;
+}
+void handshake_timing_tests() {
+    const Bytes hello{0,'M','S','N','0','1'}, echo{0,'M','S','N','C','N'};
+    const auto replies=[echo](TimedDevice& d,double t) {d.script.clear();d.at(t,echo);};
+    const auto join=[](Bytes a,const Bytes& b) {a.insert(a.end(),b.begin(),b.end());return a;};
+    const auto between=[](const TimedDevice& d,double low,double high,const std::string& what) {
+        check(d.sent.size()==1,what+": sent once");
+        check(d.sent[0]>=low && d.sent[0]<high,what+": sent at "+std::to_string(d.sent[0])+" ms");
+    };
+    {
+        TimedDevice d; d.on_handshake=replies; d.at(0,hello); d.at(60,hello); d.at(160,hello);
+        const auto r=run_handshake(d); check(r.ok,"queued then new broadcast connects "+r.error); between(d,60,110,"after the new broadcast");
+        check(r.timing.fresh && r.timing.banners_before==2 && r.timing.banners_during_echo==0 && r.timing.wait_us>=60000 && r.timing.echo_us>=0,"timing of a new broadcast");
+    }
+    {
+        TimedDevice d; d.on_handshake=replies; d.at(0,join(hello,hello)); d.at(0,hello); d.at(1,join(hello,hello)); d.at(70,hello);
+        const auto r=run_handshake(d); check(r.ok && r.timing.fresh && r.timing.banners_before==6,"every queued broadcast is skipped "+r.error); between(d,70,160,"after several queued broadcasts");
+    }
+    {
+        // An idle session may wait seconds for its first broadcast, which is new.
+        TimedDevice d; d.on_handshake=replies; d.at(60,hello); d.at(200,hello);
+        const auto r=run_handshake(d); check(r.ok && r.timing.fresh && r.timing.banners_before==1,"a first broadcast after silence is new "+r.error); between(d,60,150,"no second wait");
+    }
+    {
+        TimedDevice d; d.on_handshake=replies; d.at(60,{0,'M','S'}); d.at(66,{'N','0'}); d.at(90,{'1'}); d.at(220,hello);
+        const auto r=run_handshake(d); check(r.ok && r.timing.fresh,"a new broadcast may arrive in parts "+r.error); between(d,90,180,"after the last part");
+    }
+    {
+        // The first half was queued, so the broadcast started before the wait.
+        TimedDevice d; d.on_handshake=replies; d.at(0,{0,'M','S'}); d.at(40,{'N','0','1'}); d.at(140,hello);
+        const auto r=run_handshake(d); check(r.ok && r.timing.fresh && r.timing.banners_before==2,"a half-queued broadcast is not new "+r.error); between(d,140,230,"after the next whole broadcast");
+    }
+    {
+        // Too close to the queued one to be told apart: costs one more period.
+        TimedDevice d; d.on_handshake=replies; d.at(0,hello); d.at(8,hello); d.at(108,hello);
+        const auto r=run_handshake(d); check(r.ok && r.timing.fresh && r.timing.banners_before==3,"an early second broadcast is not taken as new "+r.error); between(d,108,200,"after the third broadcast");
+    }
+    {
+        TimedDevice d; d.on_handshake=replies; d.at(0,hello);
+        const auto r=run_handshake(d); check(r.ok && !r.timing.fresh && r.timing.banners_before==1,"a queued broadcast alone still connects "+r.error);
+        between(d,290,400,"after the longest wait");
+    }
+    {
+        TimedDevice d; d.on_handshake=replies; for(int i=0;i<200;++i) d.at(i*8,hello);
+        const auto r=run_handshake(d); check(r.ok && !r.timing.fresh,"fast broadcasts cannot extend the wait "+r.error); between(d,290,400,"bounded with constant broadcasts");
+    }
+    {
+        // handshake_timeout also ends the wait for a new broadcast, by sending.
+        TimedDevice d; d.on_handshake=replies; d.at(0,hello);
+        const auto r=run_handshake(d,150); check(r.ok && !r.timing.fresh,"a short timeout still sends after a broadcast "+r.error); between(d,120,150,"before the deadline");
+        TimedDevice e; e.on_handshake=replies; e.at(250,hello);
+        const auto q=run_handshake(e,300); check(q.ok && q.timing.fresh,"a broadcast near the deadline connects "+q.error); between(e,250,300,"before the later deadline");
+    }
+    {
+        // Broadcast sent between the handshake and its echo.
+        TimedDevice d; d.at(0,hello); d.at(60,hello); d.on_handshake=[&](TimedDevice& x,double t) {x.script.clear();x.at(t+5,join(hello,echo));};
+        const auto r=run_handshake(d); check(r.ok && r.timing.banners_during_echo==1 && r.timing.echo_us>=5000,"a collision whose echo arrives connects "+r.error);
+        TimedDevice e; e.at(0,hello); e.at(60,hello); e.on_handshake=[&](TimedDevice& x,double t) {x.script.clear();x.at(t+5,hello);};
+        const auto q=run_handshake(e); check(q.timeout && q.timing.banners_during_echo==1 && q.timing.echo_us>=150000 && q.took<1000,"a lost echo fails once and is recorded "+q.error);
+        check(e.sent.size()==1,"a lost echo is not retried");
+    }
+    {
+        TimedDevice d; const auto r=run_handshake(d,120);
+        check(r.timeout && d.sent.empty() && r.timing.banners_before==0 && r.timing.wait_us>=120000 && r.took<600,"no broadcast: bounded, nothing sent "+r.error);
+        TimedDevice e; e.at(0,hello); e.at(60,{0,'M','S'}); const auto q=run_handshake(e,200);
+        check(q.timeout && e.sent.empty(),"nothing is sent inside an incomplete broadcast "+q.error);
+    }
+    {
+        for(const auto& wrong:{Bytes{2,3,7,0,0,0},Bytes{8,1,0,0,0,0x1b},Bytes{0,'M','S','N','C','X'},Bytes{0,'M','S','N','C','N',0},Bytes{0,'M','S','N','C','N','x'}}) {
+            TimedDevice d; d.at(0,hello); d.at(60,hello); d.on_handshake=[&](TimedDevice& x,double t) {x.script.clear();x.at(t,wrong);};
+            const auto r=run_handshake(d); check(r.unexpected && d.sent.size()==1,"a wrong or longer reply is rejected "+r.error);
+        }
+        TimedDevice d; d.at(0,hello); d.at(60,hello); d.on_handshake=[&](TimedDevice& x,double t) {x.script.clear();x.at(t,echo);x.at(t,hello);};
+        const auto r=run_handshake(d); check(r.unexpected && d.sent.size()==1,"data right after the echo is rejected "+r.error);
+        // The longer wait gives unexpected input more time to appear; it still stops.
+        TimedDevice e; e.at(0,hello); e.at(50,{2,3,7,0,0,0});
+        const auto q=run_handshake(e); check(q.unexpected && e.sent.empty(),"a late reply before sending stops the handshake "+q.error);
+    }
+    {
+        TimedDevice d; d.at(0,hello); const auto stop=Clock::now()+std::chrono::milliseconds(60);
+        const auto r=run_handshake(d,5000,[stop]{return Clock::now()>=stop;});
+        check(r.cancelled && d.sent.empty() && r.took<200,"stopping between broadcasts sends nothing "+r.error);
+        TimedDevice e; const auto stop2=Clock::now()+std::chrono::milliseconds(60);
+        const auto q=run_handshake(e,5000,[stop2]{return Clock::now()>=stop2;});
+        check(q.cancelled && e.sent.empty() && q.took<250,"stopping without any broadcast sends nothing "+q.error);
+        // Once sent, the bounded echo wait ends by itself.
+        TimedDevice f; f.at(60,hello); f.on_handshake=[&](TimedDevice& x,double t) {x.script.clear();x.at(t+40,echo);};
+        const auto p=run_handshake(f,5000,[&f]{return !f.sent.empty();}); check(p.ok,"stopping after sending does not break the echo wait "+p.error);
+    }
+    {
+        TimedDevice d; d.at(0,hello); d.unplug_at=50; const auto r=run_handshake(d);
+        check(!r.ok && !r.timeout && !r.cancelled && d.sent.empty() && r.error=="device unplugged" && r.took<300,"unplugging during the wait fails at once "+r.error);
+    }
+}
+
 // Independent of the planner: tries every run of consecutive writes, in bytes.
 std::size_t brute_run(std::vector<std::size_t> writes,bool window) {
     if (window) writes.push_back(18);
@@ -628,6 +765,7 @@ int main() {
         protocol_tests(); std::cout << "PASS protocol golden/independent decode\n";
         image_tests(); std::cout << "PASS PPM/RGB565/crop/patterns\n";
         session_tests(); std::cout << "PASS fake transport handshake/ACK/failure/thread/chunk\n";
+        handshake_timing_tests(); std::cout << "PASS handshake after a new broadcast: queued, parts, collision, cancel, unplug\n";
         split_plan_tests(); split_session_tests();
 #ifndef _WIN32
         split_pty_tests();

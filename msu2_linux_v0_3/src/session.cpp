@@ -232,13 +232,17 @@ void Session::check_input(const char* stage) {
 }
 
 // Parse from byte zero. Only complete version broadcasts may precede the
-// echo. Drain already queued banners before TX so a queued echo cannot win.
+// echo. The banner wait ends after a new broadcast, or handshake_fresh_wait
+// after the first complete one, and only once no input is queued, so a queued
+// echo cannot win.
 int Session::wait_control(Reply expected,Clock::time_point deadline,const char* stage) {
     RxTrace rx;
     constexpr Command ack{2,3,7,0,0,0};
     Command packet{};
     std::size_t used=0;
     int version=-1;
+    auto last_byte=Clock::now(),send_by=deadline;
+    bool quiet=false,packet_fresh=false,fresh=false;
     last_response_.clear();
     auto report=[&](const char* result,bool ok) {
         if(!options_.trace) return;
@@ -253,8 +257,15 @@ int Session::wait_control(Reply expected,Clock::time_point deadline,const char* 
     };
     std::array<std::uint8_t,512> buf;
     while(Clock::now()<deadline) {
-        const bool polled=expected==Reply::banner && version>=0 && !used;
-        const auto n=transport_.read(buf.data(),buf.size(),polled?Milliseconds(0):std::min(remaining(deadline),Milliseconds(50)));
+        if(expected==Reply::banner && options_.handshake_cancelled && options_.handshake_cancelled()) {
+            report("cancelled",false);
+            throw HandshakeCancelled("handshake cancelled before sending");
+        }
+        const bool seen=expected==Reply::banner && version>=0 && !used;
+        const bool polled=seen && (fresh || Clock::now()>=send_by);
+        auto slice=std::min(remaining(seen?send_by:deadline),Milliseconds(50));
+        if(expected==Reply::banner && !quiet) slice=std::min(slice,handshake_quiet);
+        const auto n=transport_.read(buf.data(),buf.size(),polled?Milliseconds(0):slice);
         const bool late=Clock::now()>=deadline;
         if(n>buf.size()) throw std::runtime_error("transport returned an invalid byte count");
         if(n && options_.trace) rx.add(buf.data(),n);
@@ -263,7 +274,10 @@ int Session::wait_control(Reply expected,Clock::time_point deadline,const char* 
             report(n?"late":"timeout",false);
             throw ReplyTimeout("response timeout: control reply deadline"+(n?rx_evidence(stage,buf.data(),n):used?rx_evidence(stage,packet.data(),used):std::string{}));
         }
-        if(polled && !n) {report("ok",true);return version;}
+        if(polled && !n) {handshake_timing_.fresh=fresh;report("ok",true);return version;}
+        const bool after_quiet=quiet;
+        if(n) {last_byte=Clock::now();quiet=false;}
+        else quiet=last_byte+handshake_quiet<=Clock::now();
         for(std::size_t i=0;i<n;++i) {
             const auto byte=buf[i];
             const bool digit=byte>='0' && byte<='9';
@@ -275,10 +289,16 @@ int Session::wait_control(Reply expected,Clock::time_point deadline,const char* 
                 report("unexpected",false);
                 throw UnexpectedReply("unexpected response: invalid control byte"+rx_evidence(stage,buf.data()+i,n-i));
             }
+            if(!used) packet_fresh=after_quiet && !i;
             packet[used++]=byte;
             if(used!=packet.size()) continue;
             used=0;
-            if(banner) {version=(packet[4]-'0')*10+packet[5]-'0';continue;}
+            if(banner) {
+                if(expected==Reply::echo) {++handshake_timing_.banners_during_echo;continue;}
+                if(version<0) send_by=std::min(Clock::now()+handshake_fresh_wait,deadline-handshake_quiet);
+                version=(packet[4]-'0')*10+packet[5]-'0';fresh=packet_fresh;
+                ++handshake_timing_.banners_before;continue;
+            }
             if(i+1<n) {
                 trace_guard(stage,"unexpected",buf.data()+i+1,n-i-1);
                 report("unexpected",false);
@@ -294,21 +314,32 @@ int Session::wait_control(Reply expected,Clock::time_point deadline,const char* 
 }
 
 int Session::handshake() {
-    require_owner();connected_=false;
+    require_owner();connected_=false;handshake_timing_={};
     const char* stage="handshake_banner";
     auto stage_start=Clock::now();
+    const auto begin=stage_start;
+    std::int64_t HandshakeTiming::*elapsed=&HandshakeTiming::wait_us;
     try {
         const int version=wait_control(Reply::banner,stage_start+options_.handshake_timeout,stage);
-        stage="handshake";stage_start=Clock::now();
+        handshake_timing_.wait_us=trace_us(Clock::now()-begin);
+        if(options_.trace) {
+            auto e=trace_event("io","handshake_ready",handshake_timing_.fresh?"fresh":"fallback");
+            e.v={handshake_timing_.wait_us,handshake_timing_.banners_before,0,0,0,0};
+            options_.trace->record(e);
+        }
+        stage="handshake";stage_start=Clock::now();handshake_timing_.sent=true;
         transport_.write_all(handshake_command.data(),handshake_command.size(),options_.io_timeout);
         const auto written=Clock::now();
         if(options_.trace) trace_tx(stage,handshake_command.size(),trace_us(written-stage_start));
-        stage="handshake_echo"; stage_start=written;
+        stage="handshake_echo"; stage_start=written;elapsed=&HandshakeTiming::echo_us;
         wait_control(Reply::echo,written+options_.io_timeout,stage);
+        handshake_timing_.echo_us=trace_us(Clock::now()-written);
         stage="handshake_tail";stage_start=Clock::now();
         check_input(stage);
         connected_=true;return version;
-    } catch(...) {trace_failure(stage,0,trace_us(Clock::now()-stage_start));throw;}
+    } catch(...) {
+        if(handshake_timing_.*elapsed<=0) handshake_timing_.*elapsed=trace_us(Clock::now()-stage_start);
+        trace_failure(stage,0,trace_us(Clock::now()-stage_start));throw;}
 }
 void Session::await_lcd(const Command& cmd,const char* stage) {
     if(options_.ack_mode==AckMode::echo) wait_pattern({cmd.begin(),cmd.end()},options_.io_timeout,stage);

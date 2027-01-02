@@ -17,6 +17,9 @@ namespace msu2 {
 //
 // Fields v[0..5] by kind/stage (unused fields are 0; times in microseconds):
 //   io  window_precheck|window_tail|handshake_tail  zero-timeout poll_us
+//   io  handshake_ready     wait_us, complete broadcasts read before sending;
+//                           result fresh (a new broadcast arrived) | fallback
+//                           (longest wait reached), just before tx handshake
 //   io  orientation_tail    drain_us, bytes consumed, bytes missing when the
 //                           prefix matched; result ok|short (never a failure)
 //   guard <stage>           bytes from anomaly to end of read, sample truncated (0/1)
@@ -26,7 +29,7 @@ namespace msu2 {
 //   rx  handshake_banner    wait_us, rx_total, reads, first_byte_us, version, match_offset
 //   rx  handshake_echo|window_ack|orientation_ack
 //                           wait_us, rx_total, reads, first_byte_us, match_offset, trailing
-//       result ok|timeout|late|unexpected; on failure match_offset=-1 and rx[] is empty
+//       result ok|timeout|late|unexpected|cancelled (handshake_banner only); on failure match_offset=-1 and rx[] is empty
 //   rxclass <same stage>    rx_total, banner_count, msncn_count, prefix_0203_count,
 //                           reads_recorded, reads_not_recorded; result as the rx row.
 //                           Follows every rx row. Counts are occurrences, across
